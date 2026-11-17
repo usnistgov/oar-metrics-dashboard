@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { BehaviorSubject, of } from 'rxjs';
 import { MatDialogRef } from '@angular/material/dialog';
@@ -34,6 +35,7 @@ describe('WatchlistAddDialogComponent', () => {
     const metricsStub = {
       datasetMetrics$,
       searchRecords,
+      rateLimited: signal(false),
     };
 
     await TestBed.configureTestingModule({

@@ -80,7 +80,7 @@ export class CollectionsComponent implements AfterViewInit {
       this.totalUsers.set(data.reduce((s, r) => s + r.users, 0));
       this.loading.set(false);
       this.empty.set(data.length === 0);
-      this.errorMsg.set(this.metrics.datasetError() && data.length === 0 ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.datasetError() && data.length === 0 ? this.metrics.loadErrorText() : null);
       this.draw();
     });
   }

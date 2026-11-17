@@ -29,7 +29,7 @@ export class RepoHealthComponent {
     this.metrics.datasetMetrics$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
       this.loading.set(false);
       if (this.metrics.datasetError() && data.length === 0) {
-        this.errorMsg.set('Failed to load data.');
+        this.errorMsg.set(this.metrics.loadErrorText());
         this.stats.set(null);
       } else {
         this.errorMsg.set(null);

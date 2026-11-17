@@ -35,7 +35,7 @@ interface AddRow {
 export class WatchlistAddDialogComponent {
   private static readonly MIN_CHARS = 2;
 
-  private metrics = inject(MetricsService);
+  readonly metrics = inject(MetricsService);
   private destroyRef = inject(DestroyRef);
   private ref = inject(MatDialogRef<WatchlistAddDialogComponent>);
   readonly watch = inject(WatchlistService);

@@ -54,3 +54,9 @@
   width: 20px;
   height: 20px;
 }
+
+.load-error-retry:disabled {
+  background: var(--color-muted);
+  cursor: default;
+  opacity: 0.75;
+}

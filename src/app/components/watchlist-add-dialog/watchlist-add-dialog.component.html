@@ -61,7 +61,11 @@
             </button>
           </li>
         } @empty {
-          <li class="add-empty">No datasets match &ldquo;{{ query() }}&rdquo;.</li>
+          @if (metrics.rateLimited()) {
+            <li class="add-empty">The metrics service is busy. Try the search again in a moment.</li>
+          } @else {
+            <li class="add-empty">No datasets match &ldquo;{{ query() }}&rdquo;.</li>
+          }
         }
       </ul>
     }

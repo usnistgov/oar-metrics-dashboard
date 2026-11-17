@@ -58,7 +58,7 @@ export class EngagementComponent implements AfterViewInit {
     this.metrics.repoMetrics$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
       this.rawData = data;
       this.loading.set(false);
-      this.errorMsg.set(this.metrics.repoError() && data.length === 0 ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.repoError() && data.length === 0 ? this.metrics.loadErrorText() : null);
       this.draw();
     });
   }

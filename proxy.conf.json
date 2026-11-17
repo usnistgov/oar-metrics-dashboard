@@ -3,6 +3,7 @@
     "target": "https://data.nist.gov",
     "secure": true,
     "changeOrigin": true,
+    "cookieDomainRewrite": "localhost",
     "logLevel": "debug"
   }
 }

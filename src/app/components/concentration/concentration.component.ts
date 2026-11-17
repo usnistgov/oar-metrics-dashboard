@@ -52,7 +52,7 @@ export class ConcentrationComponent implements AfterViewInit {
     this.metrics.datasetMetrics$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
       this.recompute(data);
       this.loading.set(false);
-      this.errorMsg.set(this.metrics.datasetError() && data.length === 0 ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.datasetError() && data.length === 0 ? this.metrics.loadErrorText() : null);
       this.draw();
     });
   }

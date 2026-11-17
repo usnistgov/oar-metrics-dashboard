@@ -2,6 +2,9 @@
      interactive, independent of the data-loading blur/overlay below. -->
 <app-header />
 
+<!-- "Figures may be incomplete" notice when only part of the data loaded (e.g. rate limited). -->
+<app-data-notice />
+
 <!-- Routed page (dashboard / guide): blurred + non-interactive until the base data is ready, but the
      blur only applies on the dashboard (the guide reads without waiting for metrics). -->
 <div class="app-shell" [class.app-loading]="metrics.refreshing() || (!metrics.ready() && onDashboard())">
@@ -30,6 +33,8 @@
   <div class="loading-panel">
     <mat-spinner [diameter]="46" [strokeWidth]="4"></mat-spinner>
     <p class="loading-title">{{ metrics.refreshing() ? 'Refreshing…' : 'Loading dashboard…' }}</p>
-    <p class="loading-sub">Fetching the latest usage metrics</p>
+    <p class="loading-sub">
+      {{ metrics.busy() ? 'The metrics service is busy, so this may take a little longer' : 'Fetching the latest usage metrics' }}
+    </p>
   </div>
 </div>

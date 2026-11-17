@@ -12,6 +12,7 @@ import { MetricsService } from './services/metrics.service';
 import { ThemeService } from './services/theme.service';
 import { HeaderComponent } from './components/header/header.component';
 import { FooterComponent } from './components/footer/footer.component';
+import { DataNoticeComponent } from './components/data-notice/data-notice.component';
 import { SettingsDialogComponent } from './components/settings-dialog/settings-dialog.component';
 
 /**
@@ -25,6 +26,7 @@ import { SettingsDialogComponent } from './components/settings-dialog/settings-d
     RouterOutlet,
     HeaderComponent,
     FooterComponent,
+    DataNoticeComponent,
     MatProgressBarModule,
     MatProgressSpinnerModule,
     MatButtonModule,

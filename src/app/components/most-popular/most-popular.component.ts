@@ -196,7 +196,7 @@ export class MostPopularComponent implements OnInit {
 
     if (top.length === 0) {
       this.mostPopularLog = [];
-      this.errorMsg.set(this.metrics.datasetError() ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.datasetError() ? this.metrics.loadErrorText() : null);
       this.loading.set(false);
       return;
     }

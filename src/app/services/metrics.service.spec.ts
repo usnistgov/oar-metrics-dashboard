@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { HttpErrorResponse, HttpHeaders, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { MetricsService } from './metrics.service';
+import { BUSY_MESSAGE, FAILED_MESSAGE, MetricsService } from './metrics.service';
+import { RmmGateService } from './rmm-gate.service';
 
 /** Verifies the cross-reload persistence (sessionStorage list + localStorage records). */
 describe('MetricsService persistence', () => {
@@ -295,12 +296,12 @@ describe('MetricsService repoMetrics$', () => {
       let emitted: unknown[] | undefined;
       svc.repoMetrics$.subscribe((d) => (emitted = d));
 
-      // The request retries 3 times (delay 800ms) before giving up; fail every attempt.
-      for (let attempt = 0; attempt < 4; attempt++) {
+      // A server error is retried twice (after 1s, then 2s) before giving up; fail every attempt.
+      for (let attempt = 0; attempt < 3; attempt++) {
         http
           .expectOne((r) => r.url.includes('usagemetrics/repo'))
           .flush('boom', { status: 500, statusText: 'Server Error' });
-        jest.advanceTimersByTime(800);
+        jest.advanceTimersByTime(2000);
       }
 
       expect(svc.repoError()).toBe(true);
@@ -477,12 +478,12 @@ describe('MetricsService dataset load failure', () => {
     try {
       svc.datasetMetrics$.subscribe((d) => (emitted = d));
 
-      // Page 1 retries 3 times (delay 800ms) before the load gives up; fail every attempt.
-      for (let attempt = 0; attempt < 4; attempt++) {
+      // Page 1 is retried twice (after 1s, then 2s) before the load gives up; fail every attempt.
+      for (let attempt = 0; attempt < 3; attempt++) {
         http
           .expectOne((r) => r.url.includes('usagemetrics/records'))
           .flush('boom', { status: 500, statusText: 'Server Error' });
-        jest.advanceTimersByTime(800);
+        jest.advanceTimersByTime(2000);
       }
 
       expect(svc.datasetError()).toBe(true);
@@ -739,5 +740,145 @@ describe('MetricsService baseUnavailable', () => {
 
     svc.repoError.set(false);
     expect(svc.baseUnavailable()).toBe(false); // recovered
+  });
+});
+
+/** Verifies how the service reacts to the server rate limiting it (HTTP 429). */
+describe('MetricsService rate limiting', () => {
+  const COLLECTIONS_KEY = 'metrics.collections.v1';
+  const repoRow = { month_year: 'January 2025', total_size: 1, success_download: 1, unique_users: 1 };
+
+  function configure() {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    return TestBed.inject(HttpTestingController);
+  }
+
+  /** What the RMM gate does when a 429 comes back (the interceptor isn't installed in these tests). */
+  function rateLimit(seconds = 5) {
+    TestBed.inject(RmmGateService).noteLimited(
+      new HttpErrorResponse({ status: 429, headers: new HttpHeaders({ 'Retry-After': String(seconds) }) }),
+      1,
+    );
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2026-11-17T12:00:00Z'));
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  it('says "busy" instead of "failed" when the load failed because of a rate limit', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    svc.repoMetrics$.subscribe();
+    expect(svc.loadErrorText()).toBe(FAILED_MESSAGE);
+
+    rateLimit(5);
+    // A 429 that outlasted the gate's own retries: not retried again here (no extra load).
+    http.expectOne((r) => r.url.includes('usagemetrics/repo')).flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+    jest.advanceTimersByTime(10_000);
+    http.expectNone((r) => r.url.includes('usagemetrics/repo'));
+
+    expect(svc.repoError()).toBe(true);
+    expect(svc.busy()).toBe(true);
+    expect(svc.loadErrorText()).toBe(BUSY_MESSAGE);
+    expect(svc.retryAt()).toBe(Date.now() - 10_000 + 5000);
+    http.verify();
+  });
+
+  it('marks the dataset list incomplete (a partial load) when a later page fails', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    let rows: unknown[] | undefined;
+    svc.datasetMetrics$.subscribe((d) => (rows = d));
+
+    // Page 1 says there are 2 pages.
+    http.expectOne((r) => r.url.includes('usagemetrics/records') && r.params.get('page') === '1').flush({
+      DataSetMetricsCount: 150,
+      DataSetMetrics: [{ ediid: 'ark:/88434/mds2-a', record_download: 1 }],
+    });
+    // Page 2 is rate limited.
+    http
+      .expectOne((r) => r.params.get('page') === '2')
+      .flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+
+    expect(rows?.length).toBe(1);
+    expect(svc.datasetIncomplete()).toBe(true);
+    expect(svc.datasetError()).toBe(false);
+    expect(svc.partial()).toBe(true);
+    http.verify();
+  });
+
+  it('does not keep a failed record lookup, so the next request tries again', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+
+    svc.record('ark:/x').subscribe();
+    http.expectOne((r) => r.url.includes('records/ark:/x')).flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+
+    let rec: unknown;
+    svc.record('ark:/x').subscribe((r) => (rec = r));
+    http.expectOne((r) => r.url.includes('records/ark:/x')).flush({ ResultData: [{ ediid: 'ark:/x', title: 'X' }] });
+    expect(rec).toEqual({ ediid: 'ark:/x', title: 'X' });
+    http.verify();
+  });
+
+  it('does not cache a collection with no members when its member query fails', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    let memberships: unknown[] | undefined;
+    svc.collectionMemberships$.subscribe((m) => (memberships = m));
+
+    http
+      .expectOne((r) => r.url.includes('rmm/records') && r.url.includes('type='))
+      .flush({ ResultData: [{ '@id': 'col1', title: 'One', ediid: 'e1' }] });
+    http.expectOne((r) => r.url.includes('isPartOf')).flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+
+    expect(memberships).toEqual([]);
+    expect(localStorage.getItem(COLLECTIONS_KEY)).toBeNull();
+    http.verify();
+  });
+
+  it('falls back to the last cached collections when the fetch fails', () => {
+    const cached = [{ id: 'col1', title: 'One Collection', members: ['ark:/88434/a'] }];
+    // Stale (older than the 24h TTL) so a passive load refetches.
+    localStorage.setItem(COLLECTIONS_KEY, JSON.stringify({ v: 2, savedAt: Date.now() - 3 * 864e5, data: cached }));
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    let memberships: unknown[] | undefined;
+    svc.collectionMemberships$.subscribe((m) => (memberships = m));
+
+    http
+      .expectOne((r) => r.url.includes('rmm/records') && r.url.includes('type='))
+      .flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+
+    expect(memberships).toEqual(cached);
+    http.verify();
+  });
+
+  it('holds off auto-refresh for a while after a rate limit', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    svc.repoMetrics$.subscribe();
+    http.expectOne((r) => r.url.includes('usagemetrics/repo')).flush({ RepoMetrics: [repoRow] });
+
+    // Rate limited 9 minutes in; the 10-minute auto-refresh must wait out the cooldown.
+    jest.advanceTimersByTime(9 * 60 * 1000);
+    rateLimit(5);
+    jest.advanceTimersByTime(2 * 60 * 1000);
+    http.expectNone((r) => r.url.includes('usagemetrics/repo'));
+
+    // Cooldown (5 minutes from the rate limit) is over at the 14-minute staleness check: refetch.
+    jest.advanceTimersByTime(3 * 60 * 1000);
+    http.expectOne((r) => r.url.includes('usagemetrics/repo')).flush({ RepoMetrics: [repoRow] });
+    http.verify();
   });
 });

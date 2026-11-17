@@ -64,7 +64,7 @@ export class LatestDownloadsComponent implements OnInit {
 
     if (recent.length === 0) {
       this.recentLogs = [];
-      this.errorMsg.set(this.metrics.datasetError() ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.datasetError() ? this.metrics.loadErrorText() : null);
       this.loading.set(false);
       return;
     }

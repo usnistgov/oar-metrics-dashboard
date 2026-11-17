@@ -52,7 +52,7 @@ export class SeasonalityComponent {
 
     if (!parsed.length) {
       this.years.set([]);
-      this.errorMsg.set(this.metrics.repoError() ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.repoError() ? this.metrics.loadErrorText() : null);
       this.loading.set(false);
       return;
     }

@@ -86,7 +86,7 @@ export class CollectionShareComponent implements AfterViewInit {
     this.colors.set(sliceColors(this.collectionSlices().length));
     this.loading.set(false);
     this.empty.set(this.memberships.length === 0);
-    this.errorMsg.set(this.metrics.datasetError() && this.datasets.length === 0 ? 'Failed to load data.' : null);
+    this.errorMsg.set(this.metrics.datasetError() && this.datasets.length === 0 ? this.metrics.loadErrorText() : null);
     this.draw();
   }
 

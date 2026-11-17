@@ -17,11 +17,13 @@ import {
   shareReplay,
   switchMap,
   tap,
+  throwError,
   timeout,
   timer,
   toArray,
 } from 'rxjs';
 import { ConfigService } from './config.service';
+import { RmmGateService, isRateLimit } from './rmm-gate.service';
 import {
   CatalogCoverage,
   CatalogQueryResponse,
@@ -45,6 +47,25 @@ type RefreshKind =
   | 'hard';   // manual refresh - refetch everything and DROP all caches
 
 /**
+ * Retry for failures that may be temporary (network blips, server errors, timeouts): twice, after
+ * 1s then 2s. A 429 or 503 is not retried here, because the RMM gate already waited out the
+ * server's Retry-After and retried it; retrying again would only add load to a busy server.
+ */
+const retryTransient = <T>() =>
+  retry<T>({
+    count: 2,
+    delay: (err: unknown, attempt: number) => (isRateLimit(err) ? throwError(() => err) : timer(1000 * Math.pow(2, attempt - 1))),
+  });
+
+/** After the server rate-limits us, auto-refresh waits this long before trying again. */
+const AUTO_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+
+/** Card message when data failed to load because the server is rate limiting. */
+export const BUSY_MESSAGE = 'The metrics service is busy. Try again in a minute.';
+/** Card message for any other load failure. */
+export const FAILED_MESSAGE = 'Failed to load data.';
+
+/**
  * Single source of truth for all dashboard data.
  *
  * - Base data is fetched once and shared via `shareReplay`; widgets read the same response.
@@ -63,6 +84,7 @@ type RefreshKind =
 export class MetricsService {
   private http = inject(HttpClient);
   private config = inject(ConfigService);
+  private gate = inject(RmmGateService);
 
   // Auto-refresh interval + base-list cache TTL, from runtime config (minutes), default 10, min 1.
   private readonly REFRESH_MS = Math.max(1, Number(this.config.get('autoRefreshMinutes')) || 10) * 60 * 1000;
@@ -127,6 +149,36 @@ export class MetricsService {
    * "couldn't load, retry" state instead of revealing empty cards.
    */
   readonly baseUnavailable = computed(() => this.repoError() && this.datasetError());
+
+  /** The dataset list or catalog loaded only some of its pages (and no complete cached copy existed). */
+  readonly datasetIncomplete = signal(false);
+  readonly catalogIncomplete = signal(false);
+
+  /** When the current base load started (epoch ms); a rate limit after this explains its failures. */
+  private readonly loadStartedAt = signal(0);
+
+  /** True when the server rate-limited us during the current load: failures are "busy", not "broken". */
+  readonly busy = computed(() => this.gate.lastLimitedAt() > 0 && this.gate.lastLimitedAt() >= this.loadStartedAt());
+
+  /** The message cards show when their data failed to load. */
+  readonly loadErrorText = computed(() => (this.busy() ? BUSY_MESSAGE : FAILED_MESSAGE));
+
+  /** When the server said we may try again (epoch ms), or 0. Drives the "Try again in Ns" countdowns. */
+  readonly retryAt = this.gate.retryAt;
+
+  /** True right now: the server answered "too many requests" and nothing has succeeded since. */
+  readonly rateLimited = this.gate.limited;
+
+  /**
+   * Some data loaded but some did not: one base source failed, or a list came back missing pages.
+   * Drives the "figures may be incomplete" notice. Not set when everything failed (that state is
+   * {@link baseUnavailable}, which replaces the whole page).
+   */
+  readonly partial = computed(
+    () =>
+      !this.baseUnavailable() &&
+      (this.repoError() || this.datasetError() || this.datasetIncomplete() || this.catalogError() || this.catalogIncomplete()),
+  );
 
   /**
    * Whether to reconcile usage against the catalog (fold ark @id / ediid / legacy-hex aliases to the
@@ -350,7 +402,10 @@ export class MetricsService {
     // visibility changes trigger the same check immediately for a snappier return.
     const maybeRefresh = () => {
       const last = this.lastUpdated();
-      if (last && this.now().getTime() - last.getTime() >= this.REFRESH_MS) {
+      const now = this.now().getTime();
+      // Rate-limited recently: don't add a full reload to a busy server; try again after a cooldown.
+      if (this.gate.lastLimitedAt() && now - this.gate.lastLimitedAt() < AUTO_REFRESH_COOLDOWN_MS) return;
+      if (last && now - last.getTime() >= this.REFRESH_MS) {
         this.refresh$.next('soft');
       }
     };
@@ -394,7 +449,11 @@ export class MetricsService {
       tap((rec) => {
         if (rec) this.rememberRecord(ediid, rec);
       }),
-      catchError(() => of(null)),
+      catchError(() => {
+        // Forget the failure so the next request tries again (a busy server recovers in seconds).
+        this.recordCache.delete(ediid);
+        return of(null);
+      }),
       shareReplay({ bufferSize: 1, refCount: false }),
     );
     this.recordCache.set(ediid, fetched);
@@ -465,6 +524,7 @@ export class MetricsService {
     this.clearStore(localStorage, MetricsService.COLLECTIONS_KEY);
     this.clearStore(sessionStorage, MetricsService.LIST_KEY);
     this.clearStore(sessionStorage, MetricsService.REPO_KEY);
+    this.loadStartedAt.set(Date.now());
     this.refresh$.next('hard');
   }
 
@@ -482,9 +542,10 @@ export class MetricsService {
         return of(cached.data);
       }
     }
+    if (kind !== 'hard') this.loadStartedAt.set(Date.now());
     return this.http.get<RepoMetricsResponse>(this.repoUrl).pipe(
       timeout(this.REQUEST_TIMEOUT_MS),
-      retry({ count: 3, delay: 800 }),
+      retryTransient(),
       map((r) => r?.RepoMetrics ?? []),
       tap((rows) => {
         this.repoError.set(false);
@@ -511,6 +572,7 @@ export class MetricsService {
       const cached = this.readStore<DataSetMetric[]>(sessionStorage, MetricsService.LIST_KEY, this.REFRESH_MS);
       if (cached) {
         this.datasetError.set(false);
+        this.datasetIncomplete.set(false);
         this.lastUpdated.set(new Date(cached.savedAt));
         this.markBaseLoaded('dataset');
         return of(cached.data);
@@ -520,6 +582,7 @@ export class MetricsService {
       map(({ rows, complete }) => {
         this.markBaseLoaded('dataset');
         let result = rows;
+        let partial = false;
         if (complete && rows.length) {
           this.lastUpdated.set(this.now());
           this.writeStore(sessionStorage, MetricsService.LIST_KEY, rows);
@@ -528,7 +591,9 @@ export class MetricsService {
           // cache the partial. Keeps the UI stable instead of dropping or erroring on a bad refresh.
           const prev = this.readStore<DataSetMetric[]>(sessionStorage, MetricsService.LIST_KEY, Infinity);
           if (prev && prev.data.length >= rows.length) result = prev.data;
+          else partial = rows.length > 0;
         }
+        this.datasetIncomplete.set(partial);
         this.datasetError.set(result.length === 0); // error only when there is genuinely no data
         return result;
       }),
@@ -592,7 +657,10 @@ export class MetricsService {
             )
           : of<CollectionMembership[]>([]),
       ),
-      catchError(() => of<CollectionMembership[]>([])),
+      // Failed: fall back to the last cached membership, however old, rather than none at all.
+      catchError(() =>
+        of(this.readStore<CollectionMembership[]>(localStorage, MetricsService.COLLECTIONS_KEY, Infinity)?.data ?? []),
+      ),
     );
   }
 
@@ -601,10 +669,12 @@ export class MetricsService {
     const url =
       `${this.recordsUrl}?isPartOf.@id=${encodeURIComponent(id)}` +
       `&include=ediid&size=${MetricsService.MAX_COLLECTION_MEMBERS}`;
+    // No catchError here: a failed member query must fail the whole collections fetch, or the
+    // collection would be cached for a day with no members.
     return this.http.get<CatalogQueryResponse>(url).pipe(
       timeout(this.REQUEST_TIMEOUT_MS),
+      retryTransient(),
       map((r) => (r?.ResultData ?? []).map((rec) => rec.ediid ?? '').filter(Boolean)),
-      catchError(() => of<string[]>([])),
     );
   }
 
@@ -628,7 +698,7 @@ export class MetricsService {
    */
   private fetchAllDatasets(): Observable<{ rows: DataSetMetric[]; complete: boolean }> {
     return this.fetchDatasetPage(1).pipe(
-      retry({ count: 3, delay: 800 }),
+      retryTransient(),
       switchMap(({ rows: firstRows, total }) => {
         const pageCount = Math.min(Math.ceil((total || 0) / this.PAGE_SIZE) || 1, this.MAX_PAGES);
         if (pageCount <= 1) return of({ rows: this.cleanDatasets(firstRows), complete: true });
@@ -639,7 +709,7 @@ export class MetricsService {
           mergeMap(
             (page) =>
               this.fetchDatasetPage(page).pipe(
-                retry({ count: 3, delay: 800 }),
+                retryTransient(),
                 map((p) => p.rows as DataSetMetric[] | null),
                 catchError(() => of<DataSetMetric[] | null>(null)),
               ),
@@ -690,11 +760,12 @@ export class MetricsService {
       const cached = this.readStore<RecordResult[]>(sessionStorage, MetricsService.CATALOG_KEY, this.REFRESH_MS);
       if (cached) {
         this.catalogError.set(false);
+        this.catalogIncomplete.set(false);
         return of(cached.data);
       }
     }
     return this.fetchCatalogPage(1).pipe(
-      retry({ count: 3, delay: 800 }),
+      retryTransient(),
       switchMap(({ rows, total }) => {
         const pageCount = Math.min(Math.ceil((total || 0) / this.PAGE_SIZE) || 1, this.MAX_PAGES);
         if (pageCount <= 1) return of({ rows, complete: true });
@@ -702,7 +773,7 @@ export class MetricsService {
           mergeMap(
             (page) =>
               this.fetchCatalogPage(page).pipe(
-                retry({ count: 3, delay: 800 }),
+                retryTransient(),
                 map((p) => p.rows as RecordResult[] | null),
                 catchError(() => of<RecordResult[] | null>(null)),
               ),
@@ -717,13 +788,16 @@ export class MetricsService {
       }),
       map(({ rows, complete }) => {
         let result = rows;
+        let partial = false;
         if (complete && rows.length) {
           this.writeStore(sessionStorage, MetricsService.CATALOG_KEY, rows);
         } else {
           // Incomplete: keep the last good cached catalog rather than caching/using a partial one.
           const prev = this.readStore<RecordResult[]>(sessionStorage, MetricsService.CATALOG_KEY, Infinity);
           if (prev && prev.data.length >= rows.length) result = prev.data;
+          else partial = rows.length > 0;
         }
+        this.catalogIncomplete.set(partial);
         this.catalogError.set(result.length === 0);
         return result;
       }),
@@ -731,6 +805,7 @@ export class MetricsService {
         // page 1 failed: fall back to the last good catalog if we have one.
         const prev = this.readStore<RecordResult[]>(sessionStorage, MetricsService.CATALOG_KEY, Infinity);
         const data = prev?.data ?? [];
+        this.catalogIncomplete.set(false);
         this.catalogError.set(data.length === 0);
         return of<RecordResult[]>(data);
       }),

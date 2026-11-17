@@ -1,0 +1,18 @@
+@if (metrics.ready() && !metrics.refreshing() && metrics.partial() && !dismissed()) {
+  <div class="data-notice" role="status">
+    <mat-icon class="data-notice-icon">{{ metrics.busy() ? 'hourglass_top' : 'error_outline' }}</mat-icon>
+    <p class="data-notice-text">
+      @if (metrics.busy()) {
+        Some metrics couldn't be loaded because the metrics service is busy, so some figures may be incomplete.
+      } @else {
+        Some metrics couldn't be loaded, so some figures may be incomplete.
+      }
+    </p>
+    <button type="button" class="data-notice-retry" [disabled]="wait() > 0" (click)="retry()">
+      {{ wait() > 0 ? 'Try again in ' + wait() + 's' : 'Try again' }}
+    </button>
+    <button type="button" class="data-notice-close" (click)="dismissed.set(true)" aria-label="Dismiss notice">
+      <mat-icon>close</mat-icon>
+    </button>
+  </div>
+}

@@ -179,7 +179,7 @@ export class PopularScienceDomainsComponent implements OnInit {
     const source = this.scopedIds
       ? this.allRecords.filter((r) => r.ediid && this.scopedIds!.has(r.ediid))
       : this.allRecords;
-    this.errorMsg.set(this.metrics.catalogError() && source.length === 0 ? 'Failed to load data.' : null);
+    this.errorMsg.set(this.metrics.catalogError() && source.length === 0 ? this.metrics.loadErrorText() : null);
     this.categories = aggregateDomains(source, Number.MAX_SAFE_INTEGER, this.level(), this.usageByEdiid);
   }
 }

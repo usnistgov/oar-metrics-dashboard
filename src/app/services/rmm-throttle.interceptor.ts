@@ -1,71 +1,29 @@
-import { HttpEvent, HttpInterceptorFn } from '@angular/common/http';
-import {
-  EMPTY,
-  Observable,
-  ReplaySubject,
-  Subject,
-  catchError,
-  concatMap,
-  defer,
-  map,
-  mergeMap,
-  retry,
-  tap,
-  throwError,
-  timer,
-} from 'rxjs';
+import { HttpErrorResponse, HttpEvent, HttpInterceptorFn } from '@angular/common/http';
+import { inject } from '@angular/core';
+import { Observable, catchError, throwError } from 'rxjs';
+import { RmmGateService, isRateLimit } from './rmm-gate.service';
+
+/** Retries for a 429 or 503 before giving up (each one waits out the server's Retry-After). */
+export const MAX_RATE_LIMIT_RETRIES = 4;
 
 /**
- * Global rate gate + retry for RMM requests. Behind the OAR gateway, /rmm is limited to ~10 req/s,
- * and a dashboard refresh fans out many calls at once (paged lists, catalog, collection members,
- * per-record lookups). Every /rmm request is funneled through one shared queue that dispatches at
- * most one every REQUEST_GAP_MS, so the combined rate across all streams stays under the limit; any
- * 429/503 is retried with exponential backoff. Non-/rmm requests pass straight through.
+ * Sends every /rmm request through {@link RmmGateService}, which spaces requests out and pauses all
+ * of them when the server says "too many requests". A 429 or 503 is retried through the same gate,
+ * up to MAX_RATE_LIMIT_RETRIES times, until the gate runs out of patience (see RATE_LIMIT_PATIENCE_MS).
+ * Other errors pass straight back to the caller. Non-/rmm requests are not touched.
  */
-const REQUEST_GAP_MS = 120; // ~8 requests/second, safely under the gateway's 10 r/s
-
-interface QueueItem {
-  run: () => Observable<HttpEvent<unknown>>;
-  out: ReplaySubject<HttpEvent<unknown>>;
-}
-
-const queue$ = new Subject<QueueItem>();
-
-queue$
-  .pipe(
-    // Space dispatches so the sustained rate stays under the gateway limit (concurrency is naturally
-    // bounded as a result). Each request still runs to completion in parallel once dispatched.
-    concatMap((item) => timer(REQUEST_GAP_MS).pipe(map(() => item))),
-    mergeMap(({ run, out }) =>
-      run().pipe(
-        tap({
-          next: (e) => out.next(e),
-          error: (e) => out.error(e),
-          complete: () => out.complete(),
-        }),
-        catchError(() => EMPTY), // error already forwarded to `out`; keep the queue alive
-      ),
-    ),
-  )
-  .subscribe();
-
 export const rmmThrottleInterceptor: HttpInterceptorFn = (req, next) => {
   if (!/\/rmm(\/|\?|$)/.test(req.url)) return next(req);
-  return defer(() => {
-    const out = new ReplaySubject<HttpEvent<unknown>>();
-    queue$.next({
-      run: () =>
-        next(req).pipe(
-          retry({
-            count: 4,
-            delay: (err: { status?: number }, attempt: number) =>
-              err?.status === 429 || err?.status === 503
-                ? timer(400 * Math.pow(2, attempt - 1)) // 400ms, 800ms, 1.6s, 3.2s
-                : throwError(() => err),
-          }),
-        ),
-      out,
-    });
-    return out.asObservable();
-  });
+  const gate = inject(RmmGateService);
+
+  const attempt = (n: number): Observable<HttpEvent<unknown>> =>
+    gate.enqueue(() => next(req)).pipe(
+      catchError((err: unknown) => {
+        if (!isRateLimit(err)) return throwError(() => err);
+        // Always pause the whole gate (even when giving up here, so other requests back off too).
+        const keepTrying = gate.noteLimited(err as HttpErrorResponse, n);
+        return keepTrying && n <= MAX_RATE_LIMIT_RETRIES ? attempt(n + 1) : throwError(() => err);
+      }),
+    );
+  return attempt(1);
 };

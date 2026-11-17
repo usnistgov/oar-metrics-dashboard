@@ -83,7 +83,7 @@ export class DataciteTestComponent implements OnInit {
 
     if (sample.length === 0) {
       this.DOILogs = [];
-      this.errorMsg.set(this.metricsSvc.datasetError() ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metricsSvc.datasetError() ? this.metricsSvc.loadErrorText() : null);
       this.loading.set(false);
       return;
     }

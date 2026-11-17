@@ -52,7 +52,7 @@ export class MonthlyPopupComponent implements OnInit {
         this.to.set(opts[opts.length - 1].value);
       }
       this.loading.set(false);
-      this.errorMsg.set(this.metrics.repoError() && data.length === 0 ? 'Failed to load data.' : null);
+      this.errorMsg.set(this.metrics.repoError() && data.length === 0 ? this.metrics.loadErrorText() : null);
       this.applyFilter();
     });
   }
