@@ -1,4 +1,5 @@
 import { RepoMetric } from './models/metrics.models';
+import { monthKeyOf, rowMonth, rowMonthKey } from './month';
 
 /** Dropdown value: a 0-based month index, a 4-digit year, or 'all' (no constraint). */
 export type MonthValue = number | 'all';
@@ -24,8 +25,8 @@ export const MONTHS: { value: number; label: string }[] = [
 export function distinctYears(data: RepoMetric[]): number[] {
   const set = new Set<number>();
   for (const item of data) {
-    const d = new Date(item.month_year ?? '');
-    if (!isNaN(d.getTime())) set.add(d.getFullYear());
+    const ym = rowMonth(item);
+    if (ym) set.add(ym.year);
   }
   return [...set].sort((a, b) => b - a);
 }
@@ -38,9 +39,10 @@ export function filterByMonthYear(
 ): RepoMetric[] {
   if (month === 'all' && year === 'all') return data;
   return data.filter((item) => {
-    const d = new Date(item.month_year ?? '');
-    if (isNaN(d.getTime())) return false;
-    return (year === 'all' || d.getFullYear() === year) && (month === 'all' || d.getMonth() === month);
+    const ym = rowMonth(item);
+    if (!ym) return false;
+    // MonthValue is a 0-based month index; YearMonth.month is 1-based.
+    return (year === 'all' || ym.year === year) && (month === 'all' || ym.month - 1 === month);
   });
 }
 
@@ -54,21 +56,14 @@ export interface MonthOption {
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** 'YYYY-MM' key for a month_year string (lexically comparable), or null if unparseable. */
-export function monthKey(monthYear: string): string | null {
-  const d = new Date(monthYear ?? '');
-  if (isNaN(d.getTime())) return null;
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
 /** Distinct month-years present in the data, oldest first - drives the From/To pickers. */
 export function monthYearOptions(data: RepoMetric[]): MonthOption[] {
   const map = new Map<string, string>();
   for (const item of data) {
-    const d = new Date(item.month_year ?? '');
-    if (isNaN(d.getTime())) continue;
-    const value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-    map.set(value, `${MONTH_ABBR[d.getMonth()]} ${d.getFullYear()}`);
+    const ym = rowMonth(item);
+    if (!ym) continue;
+    const value = monthKeyOf(ym);
+    map.set(value, `${MONTH_ABBR[ym.month - 1]} ${ym.year}`);
   }
   return [...map.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -83,7 +78,7 @@ export function filterByMonthRange(
 ): RepoMetric[] {
   if (!from && !to) return data;
   return data.filter((item) => {
-    const k = monthKey(item.month_year ?? '');
+    const k = rowMonthKey(item);
     if (!k) return false;
     if (from && k < from) return false;
     if (to && k > to) return false;

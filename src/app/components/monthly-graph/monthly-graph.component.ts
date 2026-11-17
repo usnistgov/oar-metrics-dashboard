@@ -15,6 +15,7 @@ import { barChartOptions, barDataset } from '../../chart-theme';
 import { RepoMetric } from '../../models/metrics.models';
 import { RangeToggleComponent, RangeKey } from '../range-toggle/range-toggle.component';
 import { MonthOption, filterByMonthRange, matchPreset, monthYearOptions, presetRange } from '../../month-filter';
+import { sortByMonth } from '../../month';
 import { MonthRangeComponent } from '../month-range/month-range.component';
 
 Chart.register(...registerables);
@@ -75,9 +76,7 @@ export class MonthlyGraphComponent implements OnInit {
   }
 
   applyFilter() {
-    const sorted = [...this.rawData].sort(
-      (a, b) => new Date(a.month_year ?? '').getTime() - new Date(b.month_year ?? '').getTime()
-    );
+    const sorted = sortByMonth(this.rawData);
     const data = filterByMonthRange(sorted, this.from(), this.to());
     this.emptySelection.set(data.length === 0 && this.rawData.length > 0);
     this.updateChart(data);

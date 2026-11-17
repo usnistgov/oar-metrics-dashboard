@@ -10,7 +10,10 @@
 
 /** One month's repository-level aggregate (from /rmm/usagemetrics/repo). */
 export interface RepoMetric {
+  /** Display label like "June 2026". Not ISO, so never pass it to `new Date` (see month.ts). */
   month_year: string;
+  /** ISO end of the month, e.g. "2026-06-30T00:00:00". Its first 7 characters are the month. */
+  timestamp?: string;
   total_size: number;
   success_download: number;
   unique_users: number;

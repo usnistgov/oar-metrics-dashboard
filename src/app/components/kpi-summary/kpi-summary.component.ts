@@ -7,6 +7,7 @@ import { MetricsService } from '../../services/metrics.service';
 import { CatalogCoverage, DataSetMetric, RepoMetric } from '../../models/metrics.models';
 import { formatSize, parseApiDate } from '../../format';
 import { animateCount } from '../../animate';
+import { monthIndex, withMonths } from '../../month';
 
 /**
  * Executive KPI strip across the top of the dashboard: all-time downloads and download volume (each
@@ -83,11 +84,8 @@ export class KpiSummaryComponent {
   }
 
   private compute(repo: RepoMetric[], datasets: DataSetMetric[]): void {
-    // month_year is "June 2026" (not lexically sortable, returned newest-first), so parse to dates.
-    const months = repo
-      .map((m) => ({ m, d: new Date(m.month_year) }))
-      .filter((x) => !isNaN(x.d.getTime()))
-      .sort((a, b) => a.d.getTime() - b.d.getTime());
+    // The API returns months newest-first; withMonths reads each row's month and sorts oldest-first.
+    const months = withMonths(repo).map(({ row, ym }) => ({ m: row, ym }));
 
     const dl = months.map((x) => x.m.success_download ?? 0);
     const vol = months.map((x) => (x.m.total_size ?? 0) * 1e-12); // bytes -> TB
@@ -103,8 +101,8 @@ export class KpiSummaryComponent {
 
     if (months.length) {
       const latest = months[months.length - 1];
-      const year = latest.d.getFullYear();
-      const ytd = months.filter((x) => x.d.getFullYear() === year);
+      const year = latest.ym.year;
+      const ytd = months.filter((x) => x.ym.year === year);
       const ytdDownloads = ytd.reduce((s, x) => s + (x.m.success_download ?? 0), 0);
       const ytdVolume = ytd.reduce((s, x) => s + (x.m.total_size ?? 0) * 1e-12, 0);
       this.downloadsYear.set(`+${this.compact(ytdDownloads)} in ${year}`);
@@ -116,7 +114,7 @@ export class KpiSummaryComponent {
       this.monthVolume.set(formatSize(latest.m.total_size ?? 0));
 
       this.since.set(months[0].m.month_year);
-      const years = (latest.d.getTime() - months[0].d.getTime()) / (365.25 * 864e5);
+      const years = (monthIndex(latest.ym) - monthIndex(months[0].ym)) / 12;
       this.span.set(
         years >= 1 ? `~${years.toFixed(1)} years of data` : `${months.length} months of data`,
       );

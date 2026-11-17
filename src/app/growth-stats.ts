@@ -1,4 +1,5 @@
 import { DataSetMetric } from './models/metrics.models';
+import { monthKeyOf, parseIsoMonth } from './month';
 
 export interface GrowthPoint {
   period: string; // 'YYYY-MM'
@@ -25,9 +26,11 @@ export function datasetGrowthSeries(datasets: DataSetMetric[]): GrowthPoint[] {
   for (const d of datasets) {
     const t = d.first_time_logged;
     if (!t) continue;
-    const dt = new Date(t);
-    if (isNaN(dt.getTime())) continue;
-    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    // Read the UTC month straight from the ISO text: parsing it would shift late-day times into the
+    // next or previous month depending on the viewer's time zone.
+    const ym = parseIsoMonth(t);
+    if (!ym) continue;
+    const key = monthKeyOf(ym);
     byMonth.set(key, (byMonth.get(key) ?? 0) + 1);
     if (min === null || key < min) min = key;
     if (max === null || key > max) max = key;

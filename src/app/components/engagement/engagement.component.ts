@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { Chart, ChartConfiguration, registerables } from 'chart.js';
 import { MetricsService } from '../../services/metrics.service';
+import { withMonths } from '../../month';
 import { ThemeService } from '../../services/theme.service';
 import { lineChartOptions, lineDataset } from '../../chart-theme';
 import { RepoMetric } from '../../models/metrics.models';
@@ -84,10 +85,7 @@ export class EngagementComponent implements AfterViewInit {
    * chronologically, sliced to the last 12/24 months or all, divide-by-zero guarded).
    */
   seriesFor(data: RepoMetric[], metric: EngagementMetric, range: RangeKey = 'all'): Series {
-    const sorted = data
-      .map((m) => ({ m, d: new Date(m.month_year) }))
-      .filter((x) => !isNaN(x.d.getTime()))
-      .sort((a, b) => a.d.getTime() - b.d.getTime());
+    const sorted = withMonths(data).map(({ row }) => ({ m: row }));
     const months = range === 'all' ? sorted : sorted.slice(range === 'l12' ? -12 : -24);
 
     const perUser = metric === 'peruser';

@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MetricsService } from '../../services/metrics.service';
+import { withMonths } from '../../month';
 import { RepoMetric } from '../../models/metrics.models';
 
 interface HeatCell {
@@ -47,9 +48,7 @@ export class SeasonalityComponent {
 
   /** Build the year x month matrix, shading each present month by downloads / max. */
   build(data: RepoMetric[]): void {
-    const parsed = data
-      .map((m) => ({ m, d: new Date(m.month_year) }))
-      .filter((x) => !isNaN(x.d.getTime()));
+    const parsed = withMonths(data).map(({ row, ym }) => ({ m: row, ym }));
 
     if (!parsed.length) {
       this.years.set([]);
@@ -61,8 +60,8 @@ export class SeasonalityComponent {
     const max = Math.max(...parsed.map((x) => x.m.success_download ?? 0), 1);
     const byYear = new Map<number, Map<number, RepoMetric>>();
     for (const x of parsed) {
-      const year = x.d.getFullYear();
-      const month = x.d.getMonth();
+      const year = x.ym.year;
+      const month = x.ym.month - 1; // 0-based column index
       if (!byYear.has(year)) byYear.set(year, new Map());
       byYear.get(year)!.set(month, x.m);
     }

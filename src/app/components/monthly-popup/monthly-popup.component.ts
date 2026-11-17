@@ -12,6 +12,7 @@ import { MetricsService } from '../../services/metrics.service';
 import { RepoMetric } from '../../models/metrics.models';
 import { barChartOptions, barDataset } from '../../chart-theme';
 import { MonthOption, filterByMonthRange, matchPreset, monthYearOptions, presetRange } from '../../month-filter';
+import { sortByMonth } from '../../month';
 import { MonthRangeComponent } from '../month-range/month-range.component';
 import { RangeToggleComponent, RangeKey } from '../range-toggle/range-toggle.component';
 
@@ -83,9 +84,7 @@ export class MonthlyPopupComponent implements OnInit {
 
   // Configures and renders the Chart.js bar graph using the provided data.
   updateChart(data: RepoMetric[]) {
-    const sorted = [...data].sort(
-      (a, b) => new Date(a.month_year ?? '').getTime() - new Date(b.month_year ?? '').getTime()
-    );
+    const sorted = sortByMonth(data);
     const labels = sorted.map(item => item.month_year || 'Unknown');
     const values = sorted.map(item => (Math.pow(10, -12) * item.total_size) || 0); // bytes -> terabytes
 
