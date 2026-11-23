@@ -123,3 +123,43 @@
 .settings-reset:hover {
   background: color-mix(in srgb, var(--color-accent) 20%, transparent);
 }
+
+/* Two-option segmented control (time zone): a recessed track with the active option raised. */
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 2px;
+  gap: 2px;
+  box-sizing: border-box;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+}
+.segmented-opt {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  height: 100%;
+  padding: 0 0.6rem;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.segmented-opt:hover {
+  color: var(--color-text);
+}
+.segmented-opt.active {
+  background: var(--color-surface-2);
+  color: var(--color-accent-strong);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12);
+}
+.segmented-opt:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}

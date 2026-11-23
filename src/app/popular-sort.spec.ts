@@ -79,7 +79,14 @@ describe('popularSubLabel', () => {
     expect(popularSubLabel(log, 'downloads')).toBe('1,234 downloads');
     expect(popularSubLabel(log, 'users')).toBe('42 users');
     expect(popularSubLabel(log, 'volume')).toBe('2.00 GB');
-    expect(popularSubLabel(log, 'recent')).toBe('Mar 5, 2026');
+    expect(popularSubLabel(log, 'recent', 'UTC')).toBe('Mar 5, 2026');
+  });
+
+  it('reads the API time as UTC and shows it in the chosen zone', () => {
+    // Midnight UTC on Mar 5 is still Mar 4 in New York.
+    const late = ds({ last_time_logged: '2026-03-05T02:00:00' });
+    expect(popularSubLabel(late, 'recent', 'UTC')).toBe('Mar 5, 2026');
+    expect(popularSubLabel(late, 'recent', 'America/New_York')).toBe('Mar 4, 2026');
   });
 
   it('shows "No date" for recency with no timestamp', () => {

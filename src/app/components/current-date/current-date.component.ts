@@ -1,10 +1,11 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnDestroy, OnInit } from '@angular/core';
+import { AppDatePipe } from '../../app-date.pipe';
 
 /** Shows the current date as a small subtitle (next to the Latest Downloads title) and ticks it once a second. */
 @Component({
   selector: 'app-current-date',
-  imports: [CommonModule],
+  imports: [CommonModule, AppDatePipe],
   templateUrl: './current-date.component.html',
   styleUrl: './current-date.component.css'
 })

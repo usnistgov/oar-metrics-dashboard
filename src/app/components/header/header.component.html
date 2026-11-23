@@ -99,9 +99,13 @@
 
   <div class="header-end">
   @if (metrics.lastUpdated(); as updated) {
-    <span class="updated-chip" matTooltip="When the data was last refreshed">
+    <span class="updated-chip" [class.is-updating]="metrics.updating()"
+          [matTooltip]="metrics.updating() ? 'Showing the last saved data while the latest loads' : 'When the data was last refreshed'">
       <span class="updated-dot"></span>
-      <span class="updated-text">Updated {{ updated | date: 'shortTime':'UTC' }} UTC · {{ relativeUpdated() }}</span>
+      <span class="updated-text">Updated {{ updated | appDate: updatedFormat() : true }} · {{ relativeUpdated() }}</span>
+      @if (metrics.updating()) {
+        <span class="updated-text updated-busy">· Updating</span>
+      }
     </span>
   }
 

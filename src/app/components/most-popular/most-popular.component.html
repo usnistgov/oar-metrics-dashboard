@@ -71,5 +71,8 @@
         <li class="ds-empty">{{ search().trim() ? 'No datasets match "' + search() + '".' : 'No datasets found.' }}</li>
       }
     </ul>
+    @if (missingTitles() > 0) {
+      <p class="titles-note" role="status"><mat-icon>hourglass_top</mat-icon><span>{{ titlesNote() }}</span></p>
+    }
   }
 </div>

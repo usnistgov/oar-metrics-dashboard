@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { of } from 'rxjs';
+import { NEVER, of } from 'rxjs';
 
 import { DataciteTestComponent } from './datacite-test.component';
 import { MetricsService } from '../../services/metrics.service';
@@ -23,9 +23,11 @@ const resolves: Record<string, boolean> = { '10.1/a': true, '10.1/b': false, '10
 
 const mockMetrics = {
   datasetMetrics$: of(datasets),
-  record: (id: string) => of(records[id] ?? null),
+  lookupRecord: (id: string) => of({ record: records[id] ?? null, failed: false }),
   doiResolves: (doi: string) => of(resolves[doi] ?? false),
   datasetError: () => false,
+  recovered$: NEVER,
+  loadErrorText: () => 'The metrics service is busy. Try again in a minute.',
 };
 
 describe('DataciteTestComponent', () => {

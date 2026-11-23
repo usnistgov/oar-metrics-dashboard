@@ -31,7 +31,7 @@
     </div>
     <div class="detail-stat">
       <span class="detail-stat-label">Last download</span>
-      <span class="detail-stat-value detail-stat-sm">{{ (metric.last_time_logged | date: 'MMM d, y') || '-' }}</span>
+      <span class="detail-stat-value detail-stat-sm">{{ (metric.last_time_logged | appDate: 'MMM d, y') || '-' }}</span>
     </div>
   </div>
 
@@ -41,7 +41,7 @@
   </a>
 
   @if (metric.first_time_logged) {
-    <p class="detail-meta">First recorded {{ metric.first_time_logged | date: 'MMM d, y' }}</p>
+    <p class="detail-meta">First recorded {{ metric.first_time_logged | appDate: 'MMM d, y' }}</p>
   }
 
   <section class="detail-section">

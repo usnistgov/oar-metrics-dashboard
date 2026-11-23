@@ -1,4 +1,5 @@
 import { DataSetMetric } from './models/metrics.models';
+import { formatApiDate } from './format';
 
 /** What to rank the "most popular" datasets by. */
 export type PopularSort = 'downloads' | 'users' | 'volume' | 'recent';
@@ -46,21 +47,18 @@ export function formatVolume(bytes: number | undefined): string {
   return `${b.toLocaleString()} B`;
 }
 
-/** The sub-line shown under each dataset title, reflecting the active sort metric. */
-export function popularSubLabel(log: DataSetMetric, key: PopularSort): string {
+/**
+ * The sub-line shown under each dataset title, reflecting the active sort metric. `zone` is the
+ * time zone for the "recent" date ('UTC', or undefined for the viewer's own).
+ */
+export function popularSubLabel(log: DataSetMetric, key: PopularSort, zone?: string): string {
   switch (key) {
     case 'users':
       return `${(log.number_users ?? 0).toLocaleString()} users`;
     case 'volume':
       return formatVolume(log.total_size_download);
     case 'recent':
-      return log.last_time_logged
-        ? new Date(log.last_time_logged).toLocaleDateString('en', {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          })
-        : 'No date';
+      return formatApiDate(log.last_time_logged, { month: 'short', day: 'numeric', year: 'numeric' }, zone) || 'No date';
     case 'downloads':
     default:
       return `${(log.record_download ?? 0).toLocaleString()} downloads`;

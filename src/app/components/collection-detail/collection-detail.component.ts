@@ -9,6 +9,8 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { from, map, mergeMap } from 'rxjs';
 import { MetricsService } from '../../services/metrics.service';
 import { WatchlistService } from '../../services/watchlist.service';
+import { TimeZoneService } from '../../services/time-zone.service';
+import { formatApiDate } from '../../format';
 import { CollectionDetail, DataSetMetric, EnrichedDataSetMetric } from '../../models/metrics.models';
 import { gini } from '../../download-stats';
 import { PopularSort } from '../most-popular/most-popular.component';
@@ -43,6 +45,7 @@ export class CollectionDetailComponent {
   private ref = inject(MatDialogRef<CollectionDetailComponent>);
   private router = inject(Router);
   private metrics = inject(MetricsService);
+  private tz = inject(TimeZoneService);
   private destroyRef = inject(DestroyRef);
   readonly watch = inject(WatchlistService);
   readonly data = inject<{ id: string; title: string }>(MAT_DIALOG_DATA);
@@ -144,13 +147,7 @@ export class CollectionDetailComponent {
       case 'volume':
         return this.volume(log.total_size_download);
       case 'recent':
-        return log.last_time_logged
-          ? new Date(log.last_time_logged).toLocaleDateString('en', {
-              month: 'short',
-              day: 'numeric',
-              year: 'numeric',
-            })
-          : 'No date';
+        return formatApiDate(log.last_time_logged, { month: 'short', day: 'numeric', year: 'numeric' }, this.tz.zone()) || 'No date';
       default:
         return `${(log.record_download ?? 0).toLocaleString()} downloads`;
     }

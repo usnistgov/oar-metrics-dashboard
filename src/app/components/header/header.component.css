@@ -238,6 +238,29 @@
   flex: none;
 }
 
+/* New data loading behind the saved copy: the dot pulses amber. */
+.updated-chip.is-updating .updated-dot {
+  background: #fbbf24;
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.2);
+  animation: updated-pulse 1.2s ease-in-out infinite;
+}
+
+.updated-busy {
+  opacity: 0.75;
+}
+
+@keyframes updated-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .updated-chip.is-updating .updated-dot {
+    animation: none;
+  }
+}
+
 /* Action buttons: Guide, Settings, Refresh (refresh emphasized) */
 .header-actions {
   display: flex;

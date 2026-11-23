@@ -17,6 +17,25 @@
     </section>
 
     <section class="settings-group">
+      <h3 class="settings-label">Dates and times</h3>
+      <div class="settings-row">
+        <span class="settings-row-label" id="tz-label">Time zone</span>
+        <div class="segmented" role="radiogroup" aria-labelledby="tz-label">
+          <button type="button" class="segmented-opt" role="radio"
+                  [class.active]="tz.mode() === 'local'" [attr.aria-checked]="tz.mode() === 'local'"
+                  (click)="tz.setMode('local')">Mine ({{ tz.localName }})</button>
+          <button type="button" class="segmented-opt" role="radio"
+                  [class.active]="tz.mode() === 'utc'" [attr.aria-checked]="tz.mode() === 'utc'"
+                  (click)="tz.setMode('utc')">UTC</button>
+        </div>
+      </div>
+      <p class="settings-hint">
+        Times such as the last update and recent downloads are shown in this zone. Monthly totals are
+        counted in UTC by the metrics service, so they are the same either way.
+      </p>
+    </section>
+
+    <section class="settings-group">
       <h3 class="settings-label">Data</h3>
       <div class="settings-row">
         <span class="settings-row-label">Enable reconciliation</span>

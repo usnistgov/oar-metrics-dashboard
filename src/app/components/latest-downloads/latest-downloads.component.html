@@ -23,7 +23,7 @@
           <span class="ds-rank">{{ i + 1 }}</span>
           <div class="ds-main">
             <div class="ds-title" [title]="log.title">{{ log.title }}</div>
-            <div class="ds-sub">{{ log.last_time_logged | date: 'medium' }}</div>
+            <div class="ds-sub">{{ log.last_time_logged | appDate: 'medium' : true }}</div>
           </div>
           <a class="ds-view" [href]="datasetUrl(log.ediid)" target="_blank" rel="noopener"
              (click)="$event.stopPropagation()" aria-label="View dataset detail page">
@@ -38,8 +38,11 @@
           </button>
         </li>
       } @empty {
-        <li class="ds-empty">No recent downloads.</li>
+        <li class="ds-empty">No downloads have been recorded yet.</li>
       }
     </ul>
+    @if (missingTitles() > 0) {
+      <p class="titles-note" role="status"><mat-icon>hourglass_top</mat-icon><span>{{ titlesNote() }}</span></p>
+    }
   }
 </div>

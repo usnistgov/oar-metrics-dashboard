@@ -6,7 +6,6 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatMenuModule } from '@angular/material/menu';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import { forkJoin, map } from 'rxjs';
 import { MetricsService } from '../../services/metrics.service';
 import { WatchlistService } from '../../services/watchlist.service';
 import { DataSetMetric, EnrichedDataSetMetric } from '../../models/metrics.models';
@@ -14,6 +13,7 @@ import { DatasetDialogComponent } from '../dataset-dialog/dataset-dialog.compone
 import { CustomCountDialogComponent } from '../custom-count-dialog/custom-count-dialog.component';
 import { DatasetDetailComponent } from '../dataset-detail/dataset-detail.component';
 import { SortByComponent } from '../sort-by/sort-by.component';
+import { TimeZoneService } from '../../services/time-zone.service';
 import { PopularSort, popularSubLabel, rankDatasets } from '../../popular-sort';
 
 // Re-exported so existing importers (e.g. collection-detail) keep resolving it from here.
@@ -35,6 +35,7 @@ export class MostPopularComponent implements OnInit {
   private static readonly COUNT_KEY = 'mostPopular.count'; // localStorage key
 
   private metrics = inject(MetricsService);
+  private tz = inject(TimeZoneService);
   private dialog = inject(MatDialog);
   private destroyRef = inject(DestroyRef);
   readonly watch = inject(WatchlistService);
@@ -75,7 +76,16 @@ export class MostPopularComponent implements OnInit {
   loading = signal(true);
   errorMsg = signal<string | null>(null);
 
+  /** How many of the shown rows have no title because the lookup failed. */
+  missingTitles = signal(0);
+  /** The note shown under the list when some titles are missing. */
+  readonly titlesNote = this.metrics.titlesMissingText;
+
   ngOnInit(): void {
+    // Missing titles: try again when the service recovers or the catalog (fallback titles) arrives.
+    this.metrics.titlesRetry$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      if (this.missingTitles() > 0) this.render(this.parsedCount());
+    });
     // Scoped mode (a `datasets` input was bound) renders that list; skip the global stream.
     if (this.scoped != null) return;
     // Global mode: read the shared dataset list; re-render on auto/manual refresh.
@@ -178,7 +188,7 @@ export class MostPopularComponent implements OnInit {
 
   // The sub-line shown under each title, reflecting the active sort metric.
   subLabel(log: EnrichedDataSetMetric): string {
-    return popularSubLabel(log, this.sortKey());
+    return popularSubLabel(log, this.sortKey(), this.tz.zone());
   }
 
   /** The rows to render, each carrying its true rank (its position in the full ranked list) so the
@@ -196,24 +206,22 @@ export class MostPopularComponent implements OnInit {
 
     if (top.length === 0) {
       this.mostPopularLog = [];
+      this.missingTitles.set(0);
       this.errorMsg.set(this.metrics.datasetError() ? this.metrics.loadErrorText() : null);
       this.loading.set(false);
       return;
     }
 
-    // record() is cached per ediid, so titles already fetched by other cards are reused.
-    forkJoin(
-      top.map((log) =>
-        this.metrics
-          .record(log.ediid)
-          .pipe(map((rec): EnrichedDataSetMetric => ({ ...log, title: rec?.title || 'No Title Found' })))
-      )
-    )
+    // record() is cached per ediid, so titles already fetched by other cards are reused. Datasets
+    // with no record are dropped; failed lookups stay, with the ediid standing in (see withTitles).
+    this.metrics
+      .withTitles(top)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((results) => {
+      .subscribe(({ items }) => {
+        this.mostPopularLog = items;
+        this.missingTitles.set(items.filter((l) => l.title === l.ediid).length);
         this.errorMsg.set(null);
         this.loading.set(false);
-        this.mostPopularLog = results.filter((log) => log.title && log.title !== 'No Title Found');
       });
   }
 }

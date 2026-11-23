@@ -42,8 +42,8 @@
             <td class="num">{{ d.record_download | number }}</td>
             <td class="num">{{ d.number_users | number }}</td>
             <td class="num">{{ size(d.total_size_download) }}</td>
-            <td>{{ date(d.first_time_logged) }}</td>
-            <td>{{ date(d.last_time_logged) }}</td>
+            <td>{{ d.first_time_logged | appDate: 'yyyy-MM-dd' }}</td>
+            <td>{{ d.last_time_logged | appDate: 'yyyy-MM-dd' }}</td>
             <td class="id">
               @if (republishedOf(d.ediid) === undefined) {
                 <span class="oc-checking">checking...</span>

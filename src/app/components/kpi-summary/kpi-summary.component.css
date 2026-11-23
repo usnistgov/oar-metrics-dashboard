@@ -219,3 +219,12 @@
   stroke: none;
   fill: color-mix(in srgb, var(--color-accent) 16%, transparent);
 }
+
+/* A tile waiting for its data: the spinner sits where the value goes, at the value's height. */
+.kpi-pending {
+  align-items: center;
+  min-height: 2.2rem;
+}
+.kpi-na {
+  color: var(--color-muted);
+}

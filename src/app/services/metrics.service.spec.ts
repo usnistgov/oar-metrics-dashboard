@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { BUSY_MESSAGE, FAILED_MESSAGE, MetricsService } from './metrics.service';
 import { RmmGateService } from './rmm-gate.service';
 
-/** Verifies the cross-reload persistence (sessionStorage list + localStorage records). */
+/** Verifies the cross-reload persistence (base lists and records in localStorage). */
 describe('MetricsService persistence', () => {
   const LIST_KEY = 'metrics.datasets.v1';
   const RECORDS_KEY = 'metrics.records.v1';
@@ -38,15 +38,15 @@ describe('MetricsService persistence', () => {
     localStorage.clear();
   });
 
-  it('writes the dataset list to sessionStorage on first load', () => {
+  it('writes the dataset list to localStorage on first load', () => {
     const http = configure();
     TestBed.inject(MetricsService).datasetMetrics$.subscribe();
     flushDatasetList(http);
-    expect(sessionStorage.getItem(LIST_KEY)).toBeTruthy();
+    expect(localStorage.getItem(LIST_KEY)).toBeTruthy();
     http.verify();
   });
 
-  it('serves the dataset list from sessionStorage on reload (no HTTP)', () => {
+  it('serves the dataset list from localStorage on reload (no HTTP)', () => {
     // First load → fetch + persist.
     const http1 = configure();
     TestBed.inject(MetricsService).datasetMetrics$.subscribe();
@@ -251,7 +251,7 @@ describe('MetricsService repoMetrics$', () => {
     localStorage.clear();
   });
 
-  it('fetches repo metrics, clears the error flag, stamps lastUpdated, and caches to sessionStorage', () => {
+  it('fetches repo metrics, clears the error flag, stamps lastUpdated, and saves to localStorage', () => {
     const http = configure();
     const svc = TestBed.inject(MetricsService);
 
@@ -265,12 +265,12 @@ describe('MetricsService repoMetrics$', () => {
     expect(emitted?.length).toBe(1);
     expect(svc.repoError()).toBe(false);
     expect(svc.lastUpdated()).not.toBeNull();
-    expect(sessionStorage.getItem(REPO_KEY)).toBeTruthy();
+    expect(localStorage.getItem(REPO_KEY)).toBeTruthy();
     http.verify();
   });
 
-  it('serves repo metrics from a fresh sessionStorage cache without an HTTP call', () => {
-    sessionStorage.setItem(
+  it('serves repo metrics from a fresh saved copy without an HTTP call', () => {
+    localStorage.setItem(
       REPO_KEY,
       JSON.stringify({
         v: 2,
@@ -342,12 +342,12 @@ describe('MetricsService refresh (hard)', () => {
       DataSetMetricsCount: 1,
       DataSetMetrics: [{ ediid: 'ark:/88434/mds2-a', record_download: 1 }],
     });
-    expect(sessionStorage.getItem(LIST_KEY)).toBeTruthy();
+    expect(localStorage.getItem(LIST_KEY)).toBeTruthy();
 
     svc.refresh();
     expect(svc.refreshing()).toBe(true);
     expect(svc.ready()).toBe(false);
-    expect(sessionStorage.getItem(LIST_KEY)).toBeNull(); // cache dropped up front
+    expect(localStorage.getItem(LIST_KEY)).toBeNull(); // cache dropped up front
 
     // The hard refresh re-pulls the list; completion clears the spinner and rewrites the cache.
     http.expectOne((r) => r.url.includes('usagemetrics/records')).flush({
@@ -355,7 +355,7 @@ describe('MetricsService refresh (hard)', () => {
       DataSetMetrics: [{ ediid: 'ark:/88434/mds2-a', record_download: 2 }],
     });
     expect(svc.refreshing()).toBe(false);
-    expect(sessionStorage.getItem(LIST_KEY)).toBeTruthy();
+    expect(localStorage.getItem(LIST_KEY)).toBeTruthy();
     http.verify();
   });
 });
@@ -569,7 +569,7 @@ describe('MetricsService doiResolves', () => {
   });
 });
 
-/** Verifies the no-flash reveal: both base caches fresh -> ready flips true in the constructor. */
+/** Verifies the no-flash reveal: a saved copy of the monthly totals -> ready flips true in the constructor. */
 describe('MetricsService no-flash reveal', () => {
   const REPO_KEY = 'metrics.repo.v1';
   const LIST_KEY = 'metrics.datasets.v1';
@@ -583,10 +583,10 @@ describe('MetricsService no-flash reveal', () => {
     localStorage.clear();
   });
 
-  it('is ready synchronously (no subscription) when both base caches are fresh', () => {
+  it('is ready synchronously (no subscription) when the monthly totals are saved', () => {
     const envelope = (data: unknown) => JSON.stringify({ v: 2, savedAt: Date.now(), data });
-    sessionStorage.setItem(REPO_KEY, envelope([{ month_year: 'January 2025' }]));
-    sessionStorage.setItem(LIST_KEY, envelope([{ ediid: 'a', record_download: 1 }]));
+    localStorage.setItem(REPO_KEY, envelope([{ month_year: 'January 2025' }]));
+    localStorage.setItem(LIST_KEY, envelope([{ ediid: 'a', record_download: 1 }]));
 
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -880,5 +880,184 @@ describe('MetricsService rate limiting', () => {
     jest.advanceTimersByTime(3 * 60 * 1000);
     http.expectOne((r) => r.url.includes('usagemetrics/repo')).flush({ RepoMetrics: [repoRow] });
     http.verify();
+  });
+});
+
+/**
+ * Verifies the saved-copy flow (show the last copy at once, update it in the background) and the
+ * early reveal (the dashboard shows once the monthly totals are in).
+ */
+describe('MetricsService saved copies and early reveal', () => {
+  const REPO_KEY = 'metrics.repo.v1';
+  const LIST_KEY = 'metrics.datasets.v1';
+  const CATALOG_KEY = 'metrics.catalog.v3';
+  const HOUR = 60 * 60 * 1000;
+  const save = (key: string, data: unknown, ageMs: number) =>
+    localStorage.setItem(key, JSON.stringify({ v: 2, savedAt: Date.now() - ageMs, data }));
+  const isRepo = (r: { url: string }) => r.url.includes('usagemetrics/repo');
+  const isList = (r: { url: string }) => r.url.includes('usagemetrics/records');
+  const isCatalog = (r: { url: string }) => r.url.includes('/rmm/records') || /\/records\?|\/records$/.test(r.url);
+  const oneMonth = (month_year: string) => [{ month_year, total_size: 1, success_download: 1, unique_users: 1 }];
+  const listPage = (ediid: string) => ({ DataSetMetricsCount: 1, DataSetMetrics: [{ ediid, record_download: 1 }] });
+
+  function configure() {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    return TestBed.inject(HttpTestingController);
+  }
+
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('shows a stale saved copy at once, then replaces it with the new data', () => {
+    save(REPO_KEY, oneMonth('January 2026'), 3 * HOUR);
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    expect(svc.ready()).toBe(true); // revealed before any request
+
+    const seen: string[] = [];
+    svc.repoMetrics$.subscribe((rows) => seen.push(rows[0]?.month_year));
+    expect(seen).toEqual(['January 2026']);
+    expect(svc.updating()).toBe(true);
+    expect(svc.lastUpdated()!.getTime()).toBeLessThan(Date.now() - 2 * HOUR);
+
+    http.expectOne(isRepo).flush({ RepoMetrics: oneMonth('November 2026') });
+    expect(seen).toEqual(['January 2026', 'November 2026']);
+    expect(svc.updating()).toBe(false);
+    expect(Date.now() - svc.lastUpdated()!.getTime()).toBeLessThan(1000);
+    http.verify();
+  });
+
+  it('keeps the saved copy quietly when the background update fails', () => {
+    jest.useFakeTimers();
+    try {
+      save(LIST_KEY, [{ ediid: 'ark:/88434/mds2-a', record_download: 1 }], 3 * HOUR);
+      const http = configure();
+      const svc = TestBed.inject(MetricsService);
+      let emissions = 0;
+      svc.datasetMetrics$.subscribe(() => emissions++);
+      expect(emissions).toBe(1);
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        http.expectOne(isList).flush('boom', { status: 500, statusText: 'Server Error' });
+        jest.advanceTimersByTime(2000);
+      }
+      expect(emissions).toBe(1); // not emitted again, nothing flickers
+      expect(svc.datasetError()).toBe(false);
+      expect(svc.updating()).toBe(false);
+      http.verify();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not fetch when the saved copy is still fresh', () => {
+    save(REPO_KEY, oneMonth('November 2026'), 60 * 1000);
+    const http = configure();
+    TestBed.inject(MetricsService).repoMetrics$.subscribe();
+    http.expectNone(isRepo);
+  });
+
+  it('does not show a copy older than a week', () => {
+    save(REPO_KEY, oneMonth('January 2020'), 8 * 24 * HOUR);
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    expect(svc.ready()).toBe(false);
+    const seen: string[] = [];
+    svc.repoMetrics$.subscribe((rows) => seen.push(rows[0]?.month_year));
+    expect(seen).toEqual([]);
+    http.expectOne(isRepo).flush({ RepoMetrics: oneMonth('November 2026') });
+    expect(seen).toEqual(['November 2026']);
+  });
+
+  it('reveals the dashboard once the monthly totals are in, before the dataset list', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    svc.repoMetrics$.subscribe();
+    svc.datasetMetrics$.subscribe();
+    expect(svc.ready()).toBe(false);
+
+    http.expectOne(isRepo).flush({ RepoMetrics: oneMonth('November 2026') });
+    expect(svc.ready()).toBe(true);
+    expect(svc.updating()).toBe(true); // the dataset list is still loading
+
+    http.expectOne(isList).flush(listPage('ark:/88434/mds2-a'));
+    expect(svc.updating()).toBe(false);
+    http.verify();
+  });
+
+  it('when the monthly totals fail, waits for the dataset list before revealing', () => {
+    jest.useFakeTimers();
+    try {
+      const http = configure();
+      const svc = TestBed.inject(MetricsService);
+      svc.repoMetrics$.subscribe();
+      svc.datasetMetrics$.subscribe();
+      for (let attempt = 0; attempt < 3; attempt++) {
+        http.expectOne(isRepo).flush('boom', { status: 500, statusText: 'Server Error' });
+        jest.advanceTimersByTime(2000);
+      }
+      expect(svc.ready()).toBe(false);
+      http.expectOne(isList).flush(listPage('ark:/88434/mds2-a'));
+      expect(svc.ready()).toBe(true);
+      expect(svc.baseUnavailable()).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('fetches the catalog only after the dataset list on a first load', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    svc.datasetMetrics$.subscribe();
+    svc.catalogRecords$.subscribe();
+    const catalogReqs = () => http.match((r) => !isList(r) && !isRepo(r) && isCatalog(r));
+
+    expect(catalogReqs()).toHaveLength(0);
+    http.expectOne(isList).flush(listPage('ark:/88434/mds2-a'));
+    const reqs = catalogReqs();
+    expect(reqs).toHaveLength(1);
+    reqs[0].flush({ ResultCount: 1, ResultData: [{ ediid: 'ark:/88434/mds2-a' }] });
+    expect(localStorage.getItem(CATALOG_KEY)).toBeTruthy();
+    http.verify();
+  });
+});
+
+/** Verifies withTitles: failed lookups keep their rows (catalog title or ediid), missing records drop. */
+describe('MetricsService withTitles', () => {
+  const isRecord = (id: string) => (r: { url: string }) => r.url.endsWith(`/${id}`);
+  function configure() {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    return TestBed.inject(HttpTestingController);
+  }
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('tells a failed lookup apart from a missing record', () => {
+    const http = configure();
+    const svc = TestBed.inject(MetricsService);
+    const rows = [{ ediid: 'ok' }, { ediid: 'gone' }, { ediid: 'busy' }, { ediid: 'cataloged' }];
+    (svc as unknown as { rememberCatalogTitles(r: unknown[]): void }).rememberCatalogTitles([
+      { ediid: 'cataloged', title: 'From the catalog' },
+    ]);
+
+    let out: { items: { ediid: string; title: string }[]; missing: number } | undefined;
+    svc.withTitles(rows).subscribe((r) => (out = r));
+    http.expectOne(isRecord('ok')).flush({ ResultData: [{ ediid: 'ok', title: 'Found' }] });
+    http.expectOne(isRecord('gone')).flush({ ResultData: [] });
+    http.expectOne(isRecord('busy')).flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+    http.expectOne(isRecord('cataloged')).flush('slow down', { status: 429, statusText: 'Too Many Requests' });
+
+    expect(out?.items.map((i) => i.title)).toEqual(['Found', 'busy', 'From the catalog']);
+    expect(out?.missing).toBe(1);
+    http.verify();
+  });
+
+  it('returns nothing to do for an empty list', () => {
+    configure();
+    let out: unknown;
+    TestBed.inject(MetricsService).withTitles([]).subscribe((r) => (out = r));
+    expect(out).toEqual({ items: [], missing: 0 });
   });
 });

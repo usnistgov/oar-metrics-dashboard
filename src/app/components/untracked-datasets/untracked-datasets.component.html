@@ -1,4 +1,11 @@
 <div class="untracked">
+  @if (loading()) {
+    <div class="card-spinner" role="status" aria-label="Loading the catalog">
+      <mat-spinner [diameter]="36" [strokeWidth]="3"></mat-spinner>
+    </div>
+  } @else if (metrics.catalogError()) {
+    <p class="status-msg error">{{ metrics.loadErrorText() }}</p>
+  } @else {
   @if (coverage().catalog > 0) {
     <div class="ud-coverage">
       <div class="ud-cov-line">
@@ -50,5 +57,6 @@
         <li class="ud-msg">No matches for "{{ query() }}".</li>
       }
     </ul>
+  }
   }
 </div>

@@ -29,6 +29,35 @@ export function parseApiDate(value: string | null | undefined): number {
   return new Date(hasTime && !hasZone ? `${s}Z` : s).getTime();
 }
 
+/** True for a plain calendar date such as "2026-06-01" (no time of day). */
+export function isDateOnly(value: unknown): boolean {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
+}
+
+/**
+ * A date or time from the metrics API (or a Date / epoch ms) formatted with Intl options in the
+ * given zone ('UTC', or undefined for the viewer's own). API timestamps are read as UTC (see
+ * parseApiDate). A plain calendar date is shown as that date in every zone, since it has no time
+ * of day to convert. Returns '' for empty or unreadable input.
+ */
+export function formatApiDate(
+  value: string | number | Date | null | undefined,
+  options: Intl.DateTimeFormatOptions,
+  zone: string | undefined,
+): string {
+  const ms = apiDateMs(value);
+  if (isNaN(ms)) return '';
+  return new Date(ms).toLocaleString('en-US', { ...options, timeZone: isDateOnly(value) ? 'UTC' : zone });
+}
+
+/** Epoch ms for an API timestamp string, a Date or a number; NaN when missing or unreadable. */
+export function apiDateMs(value: string | number | Date | null | undefined): number {
+  if (value === null || value === undefined || value === '') return NaN;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === 'number') return value;
+  return parseApiDate(value);
+}
+
 /** A share value (0..100) -> a short percent label. */
 export function formatPct(pct: number): string {
   if (!isFinite(pct) || pct <= 0) return '0%';

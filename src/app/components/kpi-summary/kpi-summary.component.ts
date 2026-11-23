@@ -2,10 +2,12 @@ import { Component, DestroyRef, computed, inject, input, signal } from '@angular
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { combineLatest } from 'rxjs';
+import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { NgTemplateOutlet } from '@angular/common';
 import { MetricsService } from '../../services/metrics.service';
 import { CatalogCoverage, DataSetMetric, RepoMetric } from '../../models/metrics.models';
-import { formatSize, parseApiDate } from '../../format';
+import { formatApiDate, formatSize, parseApiDate } from '../../format';
+import { TimeZoneService } from '../../services/time-zone.service';
 import { animateCount } from '../../animate';
 import { monthIndex, withMonths } from '../../month';
 
@@ -14,16 +16,20 @@ import { monthIndex, withMonths } from '../../month';
  * with a "this year" sub-stat and a monthly sparkline), the most recent download, datasets tracked,
  * and how far back the data goes. Reads the already-cached repo + dataset metrics (no extra API
  * calls); the big numbers count up on load.
+ *
+ * Each tile fills in as soon as its own data arrives: the monthly totals come first (one request),
+ * the most recent download needs the dataset list, and "Datasets tracked" also needs the catalog.
  */
 @Component({
   selector: 'app-kpi-summary',
-  imports: [MatIconModule, MatTooltipModule],
+  imports: [MatIconModule, MatTooltipModule, MatProgressSpinnerModule, NgTemplateOutlet],
   templateUrl: './kpi-summary.component.html',
   styleUrl: './kpi-summary.component.css',
 })
 export class KpiSummaryComponent {
-  private metrics = inject(MetricsService);
+  readonly metrics = inject(MetricsService);
   private destroyRef = inject(DestroyRef);
+  private tz = inject(TimeZoneService);
 
   // Whether to render the KPI tiles. When false (the KPI widget is hidden in Settings), nothing
   // renders - the Settings / Refresh actions live in the app header now.
@@ -48,7 +54,14 @@ export class KpiSummaryComponent {
   readonly downloadsYear = signal('');
   readonly volumeYear = signal('');
   readonly recentRelative = signal('-');
-  readonly recentAbsolute = signal('');
+  /** Newest download time (epoch ms), 0 until the dataset list is in. */
+  private readonly recentMs = signal(0);
+  readonly recentAbsolute = computed(() => {
+    const ms = this.recentMs();
+    if (!ms) return '';
+    const text = formatApiDate(ms, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }, this.tz.zone());
+    return `${text} ${this.tz.nameAt(ms)}`;
+  });
   readonly since = signal('-');
   readonly span = signal('');
 
@@ -65,6 +78,19 @@ export class KpiSummaryComponent {
 
   // Formatted big-number displays.
   readonly downloadsLabel = computed(() => this.compact(this.downloads()));
+  // Whether each source has delivered yet. Tiles show a spinner until theirs has, and "unavailable"
+  // if it came back with nothing because the load failed.
+  readonly repoLoaded = signal(false);
+  readonly recentLoaded = signal(false);
+  readonly datasetsLoaded = signal(false);
+
+  readonly repoState = computed(() => tileState(this.repoLoaded(), this.metrics.repoError()));
+  readonly recentState = computed(() => tileState(this.recentLoaded(), this.metrics.datasetError()));
+  readonly datasetsState = computed(() => tileState(this.datasetsLoaded(), this.metrics.datasetError()));
+
+  /** The line under a tile whose data failed to load. */
+  readonly unavailableText = computed(() => (this.metrics.busy() ? 'Metrics service busy' : "Couldn't load"));
+
   readonly datasetsLabel = computed(() => Math.round(this.datasets()).toLocaleString());
   readonly volumeUnit = computed(() => (this.volTargetTb() >= 1000 ? 'PB' : 'TB'));
   readonly volumeLabel = computed(() =>
@@ -73,17 +99,26 @@ export class KpiSummaryComponent {
       : Math.round(this.volumeTb()).toLocaleString(),
   );
 
-  private animated = false;
+  // Count up only the first time each number arrives; later refreshes set it directly.
+  private animatedRepo = false;
+  private animatedDatasets = false;
 
   constructor() {
-    // Datasets come from the reconciled stream so the "Datasets tracked" count matches the coverage
-    // bar (aliases collapsed to their canonical ediid, no double counting).
-    combineLatest([this.metrics.repoMetrics$, this.metrics.reconciledDatasets$])
+    this.metrics.repoMetrics$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((repo) => this.computeRepo(repo));
+    // The newest download is the same before and after reconciliation (merging keeps the latest
+    // time), so it can use the plain list and skip waiting for the catalog.
+    this.metrics.datasetMetrics$
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(([repo, datasets]) => this.compute(repo, datasets));
+      .subscribe((datasets) => this.computeRecent(datasets));
+    // The count comes from the reconciled stream so "Datasets tracked" matches the coverage bar
+    // (aliases collapsed to their canonical ediid, no double counting).
+    this.metrics.reconciledDatasets$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((datasets) => this.computeDatasets(datasets));
   }
 
-  private compute(repo: RepoMetric[], datasets: DataSetMetric[]): void {
+  private computeRepo(repo: RepoMetric[]): void {
+    this.repoLoaded.set(true);
     // The API returns months newest-first; withMonths reads each row's month and sorts oldest-first.
     const months = withMonths(repo).map(({ row, ym }) => ({ m: row, ym }));
 
@@ -120,37 +155,36 @@ export class KpiSummaryComponent {
       );
     }
 
-    // Most recent download = the newest last_time_logged across all datasets.
+    // Count up once on first load; later refreshes (or reduced-motion) set the value directly.
+    if (this.animatedRepo || this.prefersReducedMotion()) {
+      this.downloads.set(totalDownloads);
+      this.volumeTb.set(totalVolume);
+    } else {
+      animateCount(this.downloads, totalDownloads);
+      animateCount(this.volumeTb, totalVolume);
+    }
+    this.animatedRepo = true;
+  }
+
+  /** Most recent download = the newest last_time_logged across all datasets. */
+  private computeRecent(datasets: DataSetMetric[]): void {
+    this.recentLoaded.set(true);
     let recentMs = 0;
     for (const d of datasets) {
       const t = parseApiDate(d.last_time_logged);
       if (!isNaN(t) && t > recentMs) recentMs = t;
     }
     if (recentMs > 0) {
+      this.recentMs.set(recentMs);
       this.recentRelative.set(this.relative(recentMs));
-      this.recentAbsolute.set(
-        new Date(recentMs).toLocaleString('en', {
-          month: 'short',
-          day: 'numeric',
-          hour: 'numeric',
-          minute: '2-digit',
-          timeZone: 'UTC',
-        }) + ' UTC',
-      );
     }
+  }
 
-    // Count up once on first load; later refreshes (or reduced-motion) set the value directly.
-    if (this.animated || this.prefersReducedMotion()) {
-      this.animated = true;
-      this.downloads.set(totalDownloads);
-      this.volumeTb.set(totalVolume);
-      this.datasets.set(datasets.length);
-    } else {
-      this.animated = true;
-      animateCount(this.downloads, totalDownloads);
-      animateCount(this.volumeTb, totalVolume);
-      animateCount(this.datasets, datasets.length);
-    }
+  private computeDatasets(datasets: DataSetMetric[]): void {
+    if (this.animatedDatasets || this.prefersReducedMotion()) this.datasets.set(datasets.length);
+    else animateCount(this.datasets, datasets.length);
+    this.animatedDatasets = true;
+    this.datasetsLoaded.set(true);
   }
 
   private prefersReducedMotion(): boolean {
@@ -195,4 +229,12 @@ export class KpiSummaryComponent {
     const p = this.points(values, w, h);
     return p ? `0,${h} ${p} ${w},${h}` : '';
   }
+}
+
+/** What a KPI tile shows: a spinner while its data loads, the value, or "unavailable" on failure. */
+export type TileState = 'loading' | 'ok' | 'failed';
+
+function tileState(loaded: boolean, failed: boolean): TileState {
+  if (!loaded) return 'loading';
+  return failed ? 'failed' : 'ok';
 }

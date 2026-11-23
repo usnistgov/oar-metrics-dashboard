@@ -5,9 +5,10 @@
 <!-- "Figures may be incomplete" notice when only part of the data loaded (e.g. rate limited). -->
 <app-data-notice />
 
-<!-- Routed page (dashboard / guide): blurred + non-interactive until the base data is ready, but the
-     blur only applies on the dashboard (the guide reads without waiting for metrics). -->
-<div class="app-shell" [class.app-loading]="metrics.refreshing() || (!metrics.ready() && onDashboard())">
+<!-- Routed page (dashboard / guide): blurred + non-interactive until there is data to show, but the
+     blur only applies on the dashboard (the guide reads without waiting for metrics), or on any page
+     during a manual refresh. -->
+<div class="app-shell" [class.app-loading]="showLoadScreen()">
   <router-outlet></router-outlet>
 </div>
 
@@ -24,11 +25,12 @@
 </div> -->
 
 <!-- Initial load screen: top progress bar + a centered panel over a dimmed backdrop. Shown on the
-     dashboard during first load, and on ANY route while a manual refresh is in flight (so the
-     Refresh button gives feedback even on the Collections pages). -->
-<div class="loading-overlay" [class.is-hidden]="!metrics.refreshing() && (metrics.ready() || !onDashboard())"
+     dashboard until the first data is in, and on ANY route at the start of a manual refresh (so the
+     Refresh button gives feedback even on the Collections pages). It clears as soon as the monthly
+     totals arrive; cards still waiting on the dataset list show their own loading state. -->
+<div class="loading-overlay" [class.is-hidden]="!showLoadScreen()"
      role="status" aria-live="polite"
-     [attr.aria-hidden]="!metrics.refreshing() && (metrics.ready() || !onDashboard())">
+     [attr.aria-hidden]="!showLoadScreen()">
   <mat-progress-bar mode="indeterminate" class="loading-bar"></mat-progress-bar>
   <div class="loading-panel">
     <mat-spinner [diameter]="46" [strokeWidth]="4"></mat-spinner>

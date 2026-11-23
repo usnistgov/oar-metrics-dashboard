@@ -3,17 +3,25 @@ import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core'
 import { toObservable } from '@angular/core/rxjs-interop';
 import {
   BehaviorSubject,
+  EMPTY,
   Observable,
   catchError,
   combineLatest,
+  concat,
   concatMap,
+  defer,
   finalize,
   first,
   from,
+  filter,
+  forkJoin,
   map,
   mergeMap,
   of,
+  pairwise,
   retry,
+  merge,
+  share,
   shareReplay,
   switchMap,
   tap,
@@ -60,10 +68,41 @@ const retryTransient = <T>() =>
 /** After the server rate-limits us, auto-refresh waits this long before trying again. */
 const AUTO_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
 
+/**
+ * Oldest saved copy of the base lists we will show while a new copy loads. Older than this, the
+ * figures are too far out of date to put on screen, so the first load waits for the server instead.
+ */
+export const SAVED_COPY_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** A value read back from storage, with when it was saved (epoch ms). */
+interface Saved<T> {
+  savedAt: number;
+  data: T;
+}
+
 /** Card message when data failed to load because the server is rate limiting. */
 export const BUSY_MESSAGE = 'The metrics service is busy. Try again in a minute.';
 /** Card message for any other load failure. */
 export const FAILED_MESSAGE = 'Failed to load data.';
+/** Note under a list whose dataset titles could not all be loaded because of rate limiting. */
+export const TITLES_BUSY_MESSAGE = "Some titles couldn't be loaded because the metrics service is busy. They will fill in once it recovers.";
+/** The same note for any other failure. */
+export const TITLES_FAILED_MESSAGE = "Some titles couldn't be loaded. Refresh to try again.";
+
+/**
+ * Result of looking up one dataset's record. `failed` means the lookup itself did not work (server
+ * busy or down), which is different from a dataset that has no record (`record` null, not failed).
+ */
+export interface RecordLookup {
+  record: RecordResult | null;
+  failed: boolean;
+}
+
+/** Rows with their titles, and how many titles could not be loaded (see MetricsService.withTitles). */
+export interface TitledRows<T> {
+  items: Array<T & { title: string }>;
+  missing: number;
+}
 
 /**
  * Single source of truth for all dashboard data.
@@ -73,10 +112,16 @@ export const FAILED_MESSAGE = 'Failed to load data.';
  *   sort is broken - see `docs/oar-rmm-metrics-sort-bug.md` / {@link fetchAllDatasets}).
  * - Per-dataset metadata (`/records/{ediid}`) is cached per ediid (resolves title/doi/theme/topic).
  *
- * Caches survive a browser reload (the slow part is the per-record API at ~2s each):
- * - Record metadata → `localStorage` (static; long TTL). A reload reuses it → no spinner.
- * - Base lists → `sessionStorage` (per-tab; {@link REFRESH_MS} TTL). A reload within the TTL skips
- *   the multi-page fetch.
+ * Everything is saved in `localStorage`, so a reload, a new tab or a visit the next day starts from
+ * the last copy instead of the multi-page fetch:
+ * - Record metadata: static, kept for a day.
+ * - Base lists (monthly totals, dataset list, catalog): shown straight away from the saved copy. If
+ *   that copy is older than {@link REFRESH_MS}, a new one is fetched in the background and replaces
+ *   it when it arrives; the header says "Updating" meanwhile. Copies older than SAVED_COPY_MAX_MS are
+ *   not shown.
+ *
+ * The dashboard appears as soon as the monthly totals are in (one request); cards that need the
+ * dataset list show their own loading state until it arrives.
  *
  * Auto-refreshes every 10 minutes; the toolbar button calls {@link refresh} for a hard refresh.
  */
@@ -123,8 +168,10 @@ export class MetricsService {
   /** Fires on first subscription and on every (auto/manual) refresh, carrying the trigger kind. */
   private readonly refresh$ = new BehaviorSubject<RefreshKind>('passive');
 
-  /** In-flight / resolved record observables, keyed by ediid (per session). */
-  private readonly recordCache = new Map<string, Observable<RecordResult | null>>();
+  /** In-flight / resolved record lookups, keyed by ediid (per session). */
+  private readonly recordCache = new Map<string, Observable<RecordLookup>>();
+  /** Titles from the latest catalog, by ediid and by @id: a fallback when a record lookup fails. */
+  private catalogTitles = new Map<string, string>();
   /** Resolved record values mirrored to localStorage; hydrated once on startup. */
   private readonly persistedRecords = new Map<string, RecordResult>();
   private recordsFlushHandle?: ReturnType<typeof setTimeout>;
@@ -140,8 +187,16 @@ export class MetricsService {
   readonly catalogError = signal(false);
   /** True while a manual hard refresh is re-pulling the base data (drives the toolbar spinner). */
   readonly refreshing = signal(false);
-  /** Flips true once the base data (repo + dataset list) is ready - drives the initial load screen. */
+  /**
+   * Flips true once there is something to show: the monthly totals loaded (or, if they failed, the
+   * dataset list settled). Drives the initial load screen.
+   */
   readonly ready = signal(false);
+
+  /** Base-list fetches currently running. */
+  private readonly fetching = signal(0);
+  /** True while new data is loading behind data already on screen (drives the header's "Updating"). */
+  readonly updating = computed(() => this.fetching() > 0 && this.ready());
 
   /**
    * True when both base data sources (monthly repo + dataset list) settled with no data to show -
@@ -163,11 +218,25 @@ export class MetricsService {
   /** The message cards show when their data failed to load. */
   readonly loadErrorText = computed(() => (this.busy() ? BUSY_MESSAGE : FAILED_MESSAGE));
 
+  /** The note a list shows when some of its dataset titles could not be loaded. */
+  readonly titlesMissingText = computed(() => (this.busy() ? TITLES_BUSY_MESSAGE : TITLES_FAILED_MESSAGE));
+
   /** When the server said we may try again (epoch ms), or 0. Drives the "Try again in Ns" countdowns. */
   readonly retryAt = this.gate.retryAt;
 
   /** True right now: the server answered "too many requests" and nothing has succeeded since. */
   readonly rateLimited = this.gate.limited;
+
+  /**
+   * Fires when the server starts answering again after rate limiting us. Cards whose title lookups
+   * failed listen to it to try again, so the missing titles fill in without a refresh.
+   */
+  readonly recovered$: Observable<void> = toObservable(this.gate.limited).pipe(
+    pairwise(),
+    filter(([was, now]) => was && !now),
+    map(() => undefined),
+    share(),
+  );
 
   /**
    * Some data loaded but some did not: one base source failed, or a list came back missing pages.
@@ -215,6 +284,7 @@ export class MetricsService {
    */
   readonly catalogRecords$: Observable<RecordResult[]> = this.refresh$.pipe(
     switchMap((kind) => this.loadCatalogRecords(kind)),
+    tap((rows) => this.rememberCatalogTitles(rows)),
     shareReplay({ bufferSize: 1, refCount: false }),
   );
 
@@ -378,21 +448,16 @@ export class MetricsService {
     );
   }
 
-  /** Initial-load-screen tracking: reveal the dashboard once BOTH base sets have first loaded. */
-  private baseLoaded = { repo: false, dataset: false };
+  /** Initial-load-screen tracking: how the monthly totals went, and whether the dataset list settled. */
+  private baseLoaded: { repo: 'pending' | 'ok' | 'failed'; dataset: boolean } = { repo: 'pending', dataset: false };
 
   constructor() {
     this.hydratePersistedRecords();
 
-    // No-flash reveal: if both base sets are already cached fresh, reveal synchronously (before the
-    // first paint). Otherwise the streams flip `ready` via markBaseLoaded() once they first emit -
-    // kept lazy (the dashboard's subscriptions kick off the fetch), so we don't fetch eagerly here.
-    if (
-      this.readStore<RepoMetric[]>(sessionStorage, MetricsService.REPO_KEY, this.REFRESH_MS) &&
-      this.readStore<DataSetMetric[]>(sessionStorage, MetricsService.LIST_KEY, this.REFRESH_MS)
-    ) {
-      this.ready.set(true);
-    }
+    // No-flash reveal: with a saved copy of the monthly totals, reveal before the first paint.
+    // Otherwise the streams flip `ready` once they load. Kept lazy (the dashboard's subscriptions
+    // kick off the fetch), so we don't fetch eagerly here.
+    if (this.readSaved<RepoMetric[]>(MetricsService.REPO_KEY)) this.ready.set(true);
 
     // Auto-refresh (keeps the per-record cache; only the base lists refetch). A single long timer is
     // unreliable: browsers throttle or freeze timers in background tabs and the OS pauses them on
@@ -405,6 +470,8 @@ export class MetricsService {
       const now = this.now().getTime();
       // Rate-limited recently: don't add a full reload to a busy server; try again after a cooldown.
       if (this.gate.lastLimitedAt() && now - this.gate.lastLimitedAt() < AUTO_REFRESH_COOLDOWN_MS) return;
+      // A load is already running (for example the background update after a reload); let it finish.
+      if (this.fetching() > 0) return;
       if (last && now - last.getTime() >= this.REFRESH_MS) {
         this.refresh$.next('soft');
       }
@@ -424,40 +491,112 @@ export class MetricsService {
     }
   }
 
-  /** Mark a base data set as loaded; reveal the dashboard once both are in. */
-  private markBaseLoaded(which: 'repo' | 'dataset'): void {
-    this.baseLoaded[which] = true;
-    if (this.baseLoaded.repo && this.baseLoaded.dataset) this.ready.set(true);
+  /** Record how the monthly totals loaded; with data in hand the dashboard can show. */
+  private markRepoLoaded(ok: boolean): void {
+    this.baseLoaded.repo = ok ? 'ok' : 'failed';
+    this.updateReady();
   }
 
-  /** Full metadata for one dataset, cached per ediid (in memory + localStorage) and shared. */
+  /** Record that the dataset list settled (loaded or failed). */
+  private markDatasetsLoaded(): void {
+    this.baseLoaded.dataset = true;
+    this.updateReady();
+  }
+
+  /**
+   * Reveal once the monthly totals are in: the KPI tiles and monthly charts need only that one
+   * request. If it failed, wait for the dataset list too, so the page shows either some data or the
+   * whole-page error, never a dashboard of error cards that is about to be replaced.
+   */
+  private updateReady(): void {
+    const { repo, dataset } = this.baseLoaded;
+    if (repo === 'ok' || (repo === 'failed' && dataset)) this.ready.set(true);
+  }
+
+  /** Full metadata for one dataset, cached per ediid (in memory + localStorage) and shared. Null if unavailable. */
   record(ediid: string): Observable<RecordResult | null> {
+    return this.lookupRecord(ediid).pipe(map((l) => l.record));
+  }
+
+  /** Like {@link record}, but says whether the lookup failed, as opposed to there being no record. */
+  lookupRecord(ediid: string): Observable<RecordLookup> {
     const existing = this.recordCache.get(ediid);
     if (existing) return existing;
 
     // Reuse a value persisted from a previous page load - no network call.
     const persisted = this.persistedRecords.get(ediid);
     if (persisted) {
-      const obs = of(persisted);
+      const obs = of<RecordLookup>({ record: persisted, failed: false });
       this.recordCache.set(ediid, obs);
       return obs;
     }
 
     const fetched = this.http.get<RecordsResponse>(`${this.recordsUrl}/${ediid}`).pipe(
       timeout(this.REQUEST_TIMEOUT_MS),
-      map((r) => r?.ResultData?.[0] ?? null),
-      tap((rec) => {
-        if (rec) this.rememberRecord(ediid, rec);
+      map((r): RecordLookup => ({ record: r?.ResultData?.[0] ?? null, failed: false })),
+      tap(({ record }) => {
+        if (record) this.rememberRecord(ediid, record);
       }),
       catchError(() => {
         // Forget the failure so the next request tries again (a busy server recovers in seconds).
         this.recordCache.delete(ediid);
-        return of(null);
+        return of<RecordLookup>({ record: null, failed: true });
       }),
       shareReplay({ bufferSize: 1, refCount: false }),
     );
     this.recordCache.set(ediid, fetched);
     return fetched;
+  }
+
+  /**
+   * Titles for a short list of datasets (a card's top 5 or 10), looked up through {@link record}.
+   * - A dataset with no record at all is dropped, as before (withdrawn ids, usage-log junk).
+   * - A lookup that FAILED (server busy or down) keeps the row: the title comes from the catalog
+   *   if it has loaded, otherwise the ediid stands in and the row counts toward `missing`, so the
+   *   card can say why instead of looking empty. {@link titlesRetry$} says when to try again.
+   */
+  withTitles<T extends DataSetMetric>(rows: T[]): Observable<TitledRows<T>> {
+    if (!rows.length) return of({ items: [], missing: 0 });
+    return forkJoin(rows.map((row) => this.lookupRecord(row.ediid).pipe(map((lookup) => ({ row, lookup }))))).pipe(
+      map((results) => {
+        let missing = 0;
+        const items: Array<T & { title: string }> = [];
+        for (const { row, lookup } of results) {
+          if (lookup.record?.title) {
+            items.push({ ...row, title: lookup.record.title });
+          } else if (lookup.failed) {
+            const fromCatalog = this.catalogTitle(row.ediid);
+            if (!fromCatalog) missing++;
+            items.push({ ...row, title: fromCatalog ?? row.ediid });
+          }
+        }
+        return { items, missing };
+      }),
+    );
+  }
+
+  /**
+   * When a card with missing titles should look them up again: the server recovered from rate
+   * limiting, or the catalog (the fallback source of titles) arrived.
+   */
+  readonly titlesRetry$: Observable<void> = merge(
+    this.recovered$,
+    this.catalogRecords$.pipe(map(() => undefined)),
+  );
+
+  /** The dataset's title from the catalog, if the catalog has loaded and lists it. */
+  catalogTitle(ediid: string): string | undefined {
+    return this.catalogTitles.get(ediid);
+  }
+
+  private rememberCatalogTitles(rows: RecordResult[]): void {
+    const titles = new Map<string, string>();
+    for (const r of rows) {
+      if (!r.title) continue;
+      if (r.ediid) titles.set(r.ediid, r.title);
+      if (r['@id']) titles.set(r['@id'], r.title);
+    }
+    this.catalogTitles = titles;
   }
 
   /**
@@ -513,7 +652,7 @@ export class MetricsService {
     this.refreshing.set(true);
     // Show the full loading screen again until the base data has re-loaded.
     this.ready.set(false);
-    this.baseLoaded = { repo: false, dataset: false };
+    this.baseLoaded = { repo: 'pending', dataset: false };
     this.recordCache.clear();
     this.doiCache.clear();
     this.persistedRecords.clear();
@@ -522,8 +661,8 @@ export class MetricsService {
     this.recordsDirty = false;
     this.clearStore(localStorage, MetricsService.RECORDS_KEY);
     this.clearStore(localStorage, MetricsService.COLLECTIONS_KEY);
-    this.clearStore(sessionStorage, MetricsService.LIST_KEY);
-    this.clearStore(sessionStorage, MetricsService.REPO_KEY);
+    this.clearStore(localStorage, MetricsService.LIST_KEY);
+    this.clearStore(localStorage, MetricsService.REPO_KEY);
     this.loadStartedAt.set(Date.now());
     this.refresh$.next('hard');
   }
@@ -532,70 +671,103 @@ export class MetricsService {
   // Base-data loaders (persisted-cache aware)
   // ---------------------------------------------------------------------------
 
+  /**
+   * Shared shape of the base-list loaders. A passive load (first load, reload) shows a saved copy
+   * straight away when there is one, and also fetches a new one if the saved copy is older than
+   * REFRESH_MS. `fetch(background)` gets true when data is already on screen: a failure then keeps
+   * that data quietly instead of emitting it again.
+   */
+  private loadBase<T>(
+    kind: RefreshKind,
+    key: string,
+    onSaved: (saved: Saved<T>) => void,
+    fetch: (background: boolean) => Observable<T>,
+  ): Observable<T> {
+    const saved = kind === 'passive' ? this.readSaved<T>(key) : null;
+    if (!saved) return this.track(fetch(kind === 'soft'));
+    onSaved(saved);
+    if (this.now().getTime() - saved.savedAt < this.REFRESH_MS) return of(saved.data);
+    return concat(of(saved.data), this.track(fetch(true)));
+  }
+
   private loadRepoMetrics(kind: RefreshKind): Observable<RepoMetric[]> {
-    if (kind === 'passive') {
-      const cached = this.readStore<RepoMetric[]>(sessionStorage, MetricsService.REPO_KEY, this.REFRESH_MS);
-      if (cached) {
+    return this.loadBase<RepoMetric[]>(
+      kind,
+      MetricsService.REPO_KEY,
+      (saved) => {
         this.repoError.set(false);
-        this.lastUpdated.set(new Date(cached.savedAt));
-        this.markBaseLoaded('repo');
-        return of(cached.data);
-      }
-    }
-    if (kind !== 'hard') this.loadStartedAt.set(Date.now());
-    return this.http.get<RepoMetricsResponse>(this.repoUrl).pipe(
+        this.lastUpdated.set(new Date(saved.savedAt));
+        this.markRepoLoaded(true);
+      },
+      (background) => this.fetchRepoMetrics(background),
+    );
+  }
+
+  private fetchRepoMetrics(background: boolean): Observable<RepoMetric[]> {
+    return defer(() => {
+      this.loadStartedAt.set(Date.now());
+      return this.http.get<RepoMetricsResponse>(this.repoUrl);
+    }).pipe(
       timeout(this.REQUEST_TIMEOUT_MS),
       retryTransient(),
       map((r) => r?.RepoMetrics ?? []),
       tap((rows) => {
         this.repoError.set(false);
         this.lastUpdated.set(this.now());
-        this.markBaseLoaded('repo');
-        if (rows.length) this.writeStore(sessionStorage, MetricsService.REPO_KEY, rows);
+        this.markRepoLoaded(true);
+        if (rows.length) this.writeStore(localStorage, MetricsService.REPO_KEY, rows);
       }),
       catchError(() => {
-        this.markBaseLoaded('repo'); // reveal even on failure (show data or an error state, not a stuck loader)
-        // Failed refresh: keep the last good data rather than wiping every chart to an error state.
-        const prev = this.readStore<RepoMetric[]>(sessionStorage, MetricsService.REPO_KEY, Infinity);
+        // Failed: keep the last good data rather than wiping every chart to an error state.
+        const prev = this.readStore<RepoMetric[]>(localStorage, MetricsService.REPO_KEY, Infinity);
         if (prev && prev.data.length) {
           this.repoError.set(false);
-          return of(prev.data);
+          this.markRepoLoaded(true);
+          return background ? EMPTY : of(prev.data);
         }
         this.repoError.set(true);
+        this.markRepoLoaded(false); // reveal once the dataset list settles too (data or an error page)
         return of<RepoMetric[]>([]);
       }),
     );
   }
 
   private loadDatasets(kind: RefreshKind): Observable<DataSetMetric[]> {
-    if (kind === 'passive') {
-      const cached = this.readStore<DataSetMetric[]>(sessionStorage, MetricsService.LIST_KEY, this.REFRESH_MS);
-      if (cached) {
+    return this.loadBase<DataSetMetric[]>(
+      kind,
+      MetricsService.LIST_KEY,
+      (saved) => {
         this.datasetError.set(false);
         this.datasetIncomplete.set(false);
-        this.lastUpdated.set(new Date(cached.savedAt));
-        this.markBaseLoaded('dataset');
-        return of(cached.data);
-      }
-    }
+        this.lastUpdated.set(new Date(saved.savedAt));
+        this.markDatasetsLoaded();
+      },
+      (background) => this.fetchDatasets(background),
+    );
+  }
+
+  private fetchDatasets(background: boolean): Observable<DataSetMetric[]> {
     return this.fetchAllDatasets().pipe(
-      map(({ rows, complete }) => {
-        this.markBaseLoaded('dataset');
-        let result = rows;
-        let partial = false;
+      mergeMap(({ rows, complete }) => {
+        this.markDatasetsLoaded();
         if (complete && rows.length) {
           this.lastUpdated.set(this.now());
-          this.writeStore(sessionStorage, MetricsService.LIST_KEY, rows);
-        } else {
-          // Incomplete/failed fetch: prefer the last good cached list over a partial one, and don't
-          // cache the partial. Keeps the UI stable instead of dropping or erroring on a bad refresh.
-          const prev = this.readStore<DataSetMetric[]>(sessionStorage, MetricsService.LIST_KEY, Infinity);
-          if (prev && prev.data.length >= rows.length) result = prev.data;
-          else partial = rows.length > 0;
+          this.writeStore(localStorage, MetricsService.LIST_KEY, rows);
+          this.datasetIncomplete.set(false);
+          this.datasetError.set(false);
+          return of(rows);
         }
-        this.datasetIncomplete.set(partial);
-        this.datasetError.set(result.length === 0); // error only when there is genuinely no data
-        return result;
+        // Incomplete/failed fetch: prefer the last good saved list over a partial one, and don't
+        // save the partial. Keeps the UI stable instead of dropping or erroring on a bad refresh.
+        const prev = this.readStore<DataSetMetric[]>(localStorage, MetricsService.LIST_KEY, Infinity);
+        if (prev && prev.data.length && prev.data.length >= rows.length) {
+          this.datasetIncomplete.set(false);
+          this.datasetError.set(false);
+          return background ? EMPTY : of(prev.data);
+        }
+        this.datasetIncomplete.set(rows.length > 0);
+        this.datasetError.set(rows.length === 0); // error only when there is genuinely no data
+        return of(rows);
       }),
     );
   }
@@ -751,19 +923,26 @@ export class MetricsService {
   }
 
   /**
-   * Bulk-load the catalog's domain fields (ediid, topic, theme), paginated. Passive loads reuse the
-   * sessionStorage cache within the TTL. A failed page degrades to empty rather than failing the
-   * whole set; a page-1 failure flags catalogError so the card can show a graceful message.
+   * Bulk-load the catalog's domain fields (ediid, topic, theme), paginated. Uses the saved copy like
+   * the other base lists. A failed page degrades to empty rather than failing the whole set; a page-1
+   * failure flags catalogError so the cards can show a graceful message.
    */
   private loadCatalogRecords(kind: RefreshKind): Observable<RecordResult[]> {
-    if (kind === 'passive') {
-      const cached = this.readStore<RecordResult[]>(sessionStorage, MetricsService.CATALOG_KEY, this.REFRESH_MS);
-      if (cached) {
+    return this.loadBase<RecordResult[]>(
+      kind,
+      MetricsService.CATALOG_KEY,
+      () => {
         this.catalogError.set(false);
         this.catalogIncomplete.set(false);
-        return of(cached.data);
-      }
-    }
+      },
+      // The catalog only refines a few cards, while most cards need the dataset list, so let the
+      // dataset list go first rather than sharing the request queue with it. (When the list is
+      // already on screen this does not wait.)
+      (background) => this.datasetMetrics$.pipe(first(), switchMap(() => this.fetchCatalog(background))),
+    );
+  }
+
+  private fetchCatalog(background: boolean): Observable<RecordResult[]> {
     return this.fetchCatalogPage(1).pipe(
       retryTransient(),
       switchMap(({ rows, total }) => {
@@ -786,28 +965,25 @@ export class MetricsService {
           })),
         );
       }),
-      map(({ rows, complete }) => {
-        let result = rows;
-        let partial = false;
+      // Page 1 failed: carry on with nothing, so the fallback below decides what to show.
+      catchError(() => of({ rows: [] as RecordResult[], complete: false })),
+      mergeMap(({ rows, complete }) => {
         if (complete && rows.length) {
-          this.writeStore(sessionStorage, MetricsService.CATALOG_KEY, rows);
-        } else {
-          // Incomplete: keep the last good cached catalog rather than caching/using a partial one.
-          const prev = this.readStore<RecordResult[]>(sessionStorage, MetricsService.CATALOG_KEY, Infinity);
-          if (prev && prev.data.length >= rows.length) result = prev.data;
-          else partial = rows.length > 0;
+          this.writeStore(localStorage, MetricsService.CATALOG_KEY, rows);
+          this.catalogIncomplete.set(false);
+          this.catalogError.set(false);
+          return of(rows);
         }
-        this.catalogIncomplete.set(partial);
-        this.catalogError.set(result.length === 0);
-        return result;
-      }),
-      catchError(() => {
-        // page 1 failed: fall back to the last good catalog if we have one.
-        const prev = this.readStore<RecordResult[]>(sessionStorage, MetricsService.CATALOG_KEY, Infinity);
-        const data = prev?.data ?? [];
-        this.catalogIncomplete.set(false);
-        this.catalogError.set(data.length === 0);
-        return of<RecordResult[]>(data);
+        // Incomplete: keep the last good saved catalog rather than saving or using a partial one.
+        const prev = this.readStore<RecordResult[]>(localStorage, MetricsService.CATALOG_KEY, Infinity);
+        if (prev && prev.data.length && prev.data.length >= rows.length) {
+          this.catalogIncomplete.set(false);
+          this.catalogError.set(false);
+          return background ? EMPTY : of(prev.data);
+        }
+        this.catalogIncomplete.set(rows.length > 0);
+        this.catalogError.set(rows.length === 0);
+        return of(rows);
       }),
     );
   }
@@ -962,7 +1138,20 @@ export class MetricsService {
   // Storage helpers (versioned envelope + TTL; all best-effort / quota-safe)
   // ---------------------------------------------------------------------------
 
-  private readStore<T>(storage: Storage, key: string, maxAgeMs: number): { savedAt: number; data: T } | null {
+  /** A saved base list young enough to show (see SAVED_COPY_MAX_MS), or null. */
+  private readSaved<T>(key: string): Saved<T> | null {
+    return this.readStore<T>(localStorage, key, SAVED_COPY_MAX_MS);
+  }
+
+  /** Counts a base-list fetch in `fetching` while it runs (also when cancelled by a newer load). */
+  private track<T>(source: Observable<T>): Observable<T> {
+    return defer(() => {
+      this.fetching.update((n) => n + 1);
+      return source.pipe(finalize(() => this.fetching.update((n) => n - 1)));
+    });
+  }
+
+  private readStore<T>(storage: Storage, key: string, maxAgeMs: number): Saved<T> | null {
     try {
       const raw = storage.getItem(key);
       if (!raw) return null;

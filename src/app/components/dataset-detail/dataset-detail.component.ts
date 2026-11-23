@@ -7,6 +7,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MetricsService } from '../../services/metrics.service';
 import { WatchlistService } from '../../services/watchlist.service';
 import { EnrichedDataSetMetric, RecordResult } from '../../models/metrics.models';
+import { AppDatePipe } from '../../app-date.pipe';
 
 /**
  * Right-side detail drawer for a single dataset. Opened from a dataset row; shows the usage metrics
@@ -15,7 +16,7 @@ import { EnrichedDataSetMetric, RecordResult } from '../../models/metrics.models
 @Component({
   selector: 'app-dataset-detail',
   standalone: true,
-  imports: [CommonModule, MatIconModule, MatDialogModule, MatTooltipModule],
+  imports: [CommonModule, MatIconModule, MatDialogModule, MatTooltipModule, AppDatePipe],
   templateUrl: './dataset-detail.component.html',
   styleUrl: './dataset-detail.component.css',
 })

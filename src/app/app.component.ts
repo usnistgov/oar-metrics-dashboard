@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter, map } from 'rxjs';
@@ -56,6 +56,9 @@ export class AppComponent {
     ),
     { initialValue: true },
   );
+
+  /** The full-page load screen: until there is data, on the dashboard or during a manual refresh. */
+  readonly showLoadScreen = computed(() => !this.metrics.ready() && (this.onDashboard() || this.metrics.refreshing()));
 
   private isHome(): boolean {
     const path = this.router.url.split('?')[0].split('#')[0];

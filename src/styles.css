@@ -700,6 +700,23 @@ app-watchlist {
   font-style: normal;
 }
 
+/* Small note under a list when some dataset titles could not be loaded (ids stand in for them). */
+.titles-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--color-muted);
+}
+.titles-note .mat-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
 /* ---------------------------------------------------------------------------
  * Shared empty / unavailable state - calm and intentional, not an error.
  * Centered in the card's content area.

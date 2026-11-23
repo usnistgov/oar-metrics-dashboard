@@ -6,6 +6,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MetricsService } from '../../services/metrics.service';
 import { DataSetMetric } from '../../models/metrics.models';
 import { formatSize } from '../../format';
+import { AppDatePipe } from '../../app-date.pipe';
 
 /**
  * Modal listing the datasets that have usage but are not in the catalog (withdrawn, or logged under
@@ -15,7 +16,7 @@ import { formatSize } from '../../format';
 @Component({
   selector: 'app-off-catalog-dialog',
   standalone: true,
-  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIconModule],
+  imports: [CommonModule, MatDialogModule, MatButtonModule, MatIconModule, AppDatePipe],
   templateUrl: './off-catalog-dialog.component.html',
   styleUrl: './off-catalog-dialog.component.css',
 })
@@ -53,9 +54,6 @@ export class OffCatalogDialogComponent {
 
   landingUrl(ediid?: string): string {
     return ediid ? `https://data.nist.gov/od/id/${ediid}` : '#';
-  }
-  date(ts?: string): string {
-    return ts ? ts.slice(0, 10) : '';
   }
   size(bytes?: number): string {
     return formatSize(bytes ?? 0);

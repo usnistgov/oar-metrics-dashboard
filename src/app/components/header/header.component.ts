@@ -12,6 +12,9 @@ import { MetricsService } from '../../services/metrics.service';
 import { ConfigService } from '../../services/config.service';
 import { NavDockComponent } from '../nav-dock/nav-dock.component';
 import { SettingsDialogComponent } from '../settings-dialog/settings-dialog.component';
+import { AppDatePipe } from '../../app-date.pipe';
+import { TimeZoneService } from '../../services/time-zone.service';
+import { formatApiDate } from '../../format';
 
 /**
  * Shared app header: co-brand lockup (official NIST logo + dashboard name), primary nav (All Metrics
@@ -30,6 +33,7 @@ import { SettingsDialogComponent } from '../settings-dialog/settings-dialog.comp
     MatMenuModule,
     MatDialogModule,
     NavDockComponent,
+    AppDatePipe,
   ],
   templateUrl: './header.component.html',
   styleUrl: './header.component.css',
@@ -50,6 +54,16 @@ export class HeaderComponent {
   // chip never appears. shareReplay(refCount:false) means this shares the dashboard's fetch, not a
   // second request. The emitted value is unused; we subscribe only for the side effect.
   private readonly baseLoad = toSignal(this.metrics.repoMetrics$, { initialValue: [] });
+
+  private readonly tz = inject(TimeZoneService);
+
+  /** Just the time when the data is from today (in the chosen zone), otherwise the date as well. */
+  readonly updatedFormat = computed(() => {
+    this.tick();
+    const updated = this.metrics.lastUpdated();
+    const day = (d: Date) => formatApiDate(d, { year: 'numeric', month: '2-digit', day: '2-digit' }, this.tz.zone());
+    return updated && day(updated) === day(new Date()) ? 'shortTime' : 'MMM d, h:mm a';
+  });
 
   readonly relativeUpdated = computed(() => {
     this.tick();

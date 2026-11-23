@@ -1,5 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { BehaviorSubject } from 'rxjs';
+import { signal } from '@angular/core';
+import { BehaviorSubject, Subject } from 'rxjs';
 import { KpiSummaryComponent } from './kpi-summary.component';
 import { MetricsService } from '../../services/metrics.service';
 import { CatalogCoverage, DataSetMetric, RepoMetric } from '../../models/metrics.models';
@@ -39,6 +40,9 @@ describe('KpiSummaryComponent', () => {
       datasetMetrics$: datasets$,
       reconciledDatasets$: datasets$,
       catalogCoverage$: coverage$,
+      repoError: signal(false),
+      datasetError: signal(false),
+      busy: signal(false),
     };
 
     await TestBed.configureTestingModule({
@@ -224,6 +228,79 @@ describe('KpiSummaryComponent', () => {
       expect(kpi.since()).toBe('-');
       expect(kpi.recentRelative()).toBe('-');
       expect(kpi.dlLine()).toBe('');
+    });
+  });
+
+  describe('tiles fill in as their data arrives', () => {
+    it('shows the monthly totals and most recent download before the catalog-based count', () => {
+      const reconciled$ = new Subject<DataSetMetric[]>();
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [KpiSummaryComponent],
+        providers: [
+          {
+            provide: MetricsService,
+            useValue: {
+              repoMetrics$: repo$,
+              datasetMetrics$: datasets$,
+              reconciledDatasets$: reconciled$,
+              catalogCoverage$: coverage$,
+              repoError: signal(false),
+              datasetError: signal(false),
+              busy: signal(false),
+            },
+          },
+        ],
+      });
+      const f = TestBed.createComponent(KpiSummaryComponent);
+      f.detectChanges();
+      const kpi = f.componentInstance;
+
+      expect(kpi.since()).toBe('January 2026');
+      expect(kpi.recentRelative()).toBe('5 min ago');
+      expect(kpi.repoState()).toBe('ok');
+      expect(kpi.recentState()).toBe('ok');
+      expect(kpi.datasetsState()).toBe('loading'); // still waiting for the catalog: spinner
+      expect(f.nativeElement.querySelectorAll('mat-spinner').length).toBe(1);
+
+      reconciled$.next(datasetRows);
+      f.detectChanges();
+      expect(kpi.datasetsState()).toBe('ok');
+      expect(f.nativeElement.querySelectorAll('mat-spinner').length).toBe(0);
+    });
+
+    it('shows a spinner in every tile before any data, and "unavailable" when a load failed', () => {
+      const repo = new Subject<RepoMetric[]>();
+      const list = new Subject<DataSetMetric[]>();
+      const repoError = signal(false);
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [KpiSummaryComponent],
+        providers: [
+          {
+            provide: MetricsService,
+            useValue: {
+              repoMetrics$: repo,
+              datasetMetrics$: list,
+              reconciledDatasets$: list,
+              catalogCoverage$: coverage$,
+              repoError,
+              datasetError: signal(false),
+              busy: signal(true),
+            },
+          },
+        ],
+      });
+      const f = TestBed.createComponent(KpiSummaryComponent);
+      f.detectChanges();
+      expect(f.nativeElement.querySelectorAll('mat-spinner').length).toBe(6);
+
+      repoError.set(true);
+      repo.next([]);
+      f.detectChanges();
+      expect(f.componentInstance.repoState()).toBe('failed');
+      expect(f.nativeElement.textContent).toContain('Metrics service busy');
+      expect(f.nativeElement.querySelectorAll('mat-spinner').length).toBe(2); // recent + datasets still loading
     });
   });
 });

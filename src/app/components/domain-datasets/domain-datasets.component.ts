@@ -11,6 +11,7 @@ import { WatchlistService } from '../../services/watchlist.service';
 import { EnrichedDataSetMetric } from '../../models/metrics.models';
 import { formatCount, formatSize } from '../../format';
 import { DomainLevel, domainLabelsOf } from '../../science-domains';
+import { TimeZoneService } from '../../services/time-zone.service';
 import { PopularSort, popularComparator, popularSubLabel } from '../../popular-sort';
 import { SortByComponent } from '../sort-by/sort-by.component';
 import { DatasetDetailComponent } from '../dataset-detail/dataset-detail.component';
@@ -40,6 +41,7 @@ export class DomainDatasetsComponent {
   private ref = inject(MatDialogRef<DomainDatasetsComponent>);
   private dialog = inject(MatDialog);
   private metrics = inject(MetricsService);
+  private tz = inject(TimeZoneService);
   readonly watch = inject(WatchlistService);
   readonly data = inject<DomainDatasetsData>(MAT_DIALOG_DATA);
 
@@ -117,7 +119,7 @@ export class DomainDatasetsComponent {
 
   /** The sub-line under each title, reflecting the active sort metric (same copy as Most Popular). */
   subLabel(log: EnrichedDataSetMetric): string {
-    return popularSubLabel(log, this.sortKey());
+    return popularSubLabel(log, this.sortKey(), this.tz.zone());
   }
 
   setSort(key: PopularSort): void {
