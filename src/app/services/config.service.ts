@@ -33,7 +33,7 @@ export const DEFAULT_CONFIG: AppConfig = {
   apiURLUsageRecord: environment.apiURLUsageRecord,
   apiURLRecords: environment.apiURLRecords,
   dataciteApi: 'https://api.datacite.org/dois',
-  version: '1.0.0',
+  version: '1.0.1',
   autoRefreshMinutes: 10,
 };
 

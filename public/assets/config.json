@@ -3,6 +3,6 @@
   "apiURLUsageRecord": "/rmm/usagemetrics/records",
   "apiURLRecords": "/rmm/records",
   "dataciteApi": "https://api.datacite.org/dois",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "autoRefreshMinutes": 10
 }
