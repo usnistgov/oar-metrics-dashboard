@@ -293,7 +293,7 @@ describe('KpiSummaryComponent', () => {
       });
       const f = TestBed.createComponent(KpiSummaryComponent);
       f.detectChanges();
-      expect(f.nativeElement.querySelectorAll('mat-spinner').length).toBe(6);
+      expect(f.nativeElement.querySelectorAll('mat-spinner').length).toBe(5);
 
       repoError.set(true);
       repo.next([]);

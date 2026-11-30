@@ -209,18 +209,6 @@
   vertical-align: baseline;
 }
 
-/* Month-over-month up chip sample */
-.chip-up {
-  display: inline-block;
-  padding: 0.05em 0.45em;
-  border-radius: 6px;
-  font-size: 0.85em;
-  font-weight: 700;
-  color: #15803d;
-  background: color-mix(in srgb, #16a34a 14%, var(--color-surface));
-  border: 1px solid color-mix(in srgb, #16a34a 30%, var(--color-line));
-}
-
 .guide a {
   color: var(--color-accent-strong);
 }

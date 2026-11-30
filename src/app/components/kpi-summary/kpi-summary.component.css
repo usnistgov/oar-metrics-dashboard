@@ -24,36 +24,33 @@
     gap: 1rem;
   }
 }
-@media (min-width: 768px) {
-  .kpi-row {
-    grid-template-columns: repeat(3, 1fr);
+/* Five tiles. On phones (2 columns) the last tile takes the whole bottom row. */
+@media (max-width: 767.98px) {
+  .kpi-row > .kpi:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
-@media (min-width: 1280px) {
+/* Tablets: 3 tiles on top, the last 2 stretched to fill the bottom row (6-column grid, so the top
+   tiles span 2 and the bottom ones span 3). */
+@media (min-width: 768px) {
   .kpi-row {
     grid-template-columns: repeat(6, 1fr);
   }
+  .kpi-row > .kpi {
+    grid-column: span 2;
+  }
+  .kpi-row > .kpi:nth-child(n + 4) {
+    grid-column: span 3;
+  }
 }
-
-/* "This month" tile: two figures (downloads + volume) side by side in one tile. */
-.kpi-dual {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.9rem;
-}
-.kpi-dual-item {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.kpi-dual-item + .kpi-dual-item {
-  padding-left: 0.9rem;
-  border-left: 1px solid var(--color-line);
-}
-.kpi-dual-label {
-  font-size: 0.68rem;
-  color: var(--color-muted);
-  margin-top: 0.1rem;
+/* Wide screens: all 5 in one row. */
+@media (min-width: 1280px) {
+  .kpi-row {
+    grid-template-columns: repeat(5, 1fr);
+  }
+  .kpi-row > .kpi:nth-child(n) {
+    grid-column: auto;
+  }
 }
 
 

@@ -6,7 +6,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { NgTemplateOutlet } from '@angular/common';
 import { MetricsService } from '../../services/metrics.service';
 import { CatalogCoverage, DataSetMetric, RepoMetric } from '../../models/metrics.models';
-import { formatApiDate, formatSize, parseApiDate } from '../../format';
+import { formatApiDate, parseApiDate } from '../../format';
 import { TimeZoneService } from '../../services/time-zone.service';
 import { animateCount } from '../../animate';
 import { monthIndex, withMonths } from '../../month';
@@ -64,11 +64,6 @@ export class KpiSummaryComponent {
   });
   readonly since = signal('-');
   readonly span = signal('');
-
-  // Current month (month-to-date) downloads + volume, shown together in one tile.
-  readonly monthName = signal('');
-  readonly monthDownloads = signal('-');
-  readonly monthVolume = signal('-');
 
   // Sparkline geometry (SVG point strings over a 100x28 viewBox).
   readonly dlLine = signal('');
@@ -142,11 +137,6 @@ export class KpiSummaryComponent {
       const ytdVolume = ytd.reduce((s, x) => s + (x.m.total_size ?? 0) * 1e-12, 0);
       this.downloadsYear.set(`+${this.compact(ytdDownloads)} in ${year}`);
       this.volumeYear.set(`+${this.volumeText(ytdVolume)} in ${year}`);
-
-      // Current month (the latest row) - downloads + volume, month-to-date.
-      this.monthName.set(latest.m.month_year);
-      this.monthDownloads.set(this.compact(latest.m.success_download ?? 0));
-      this.monthVolume.set(formatSize(latest.m.total_size ?? 0));
 
       this.since.set(months[0].m.month_year);
       const years = (monthIndex(latest.ym) - monthIndex(months[0].ym)) / 12;
