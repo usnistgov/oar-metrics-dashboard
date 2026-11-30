@@ -12,6 +12,7 @@ import { MetricsService } from '../../services/metrics.service';
 import { ConfigService } from '../../services/config.service';
 import { NavDockComponent } from '../nav-dock/nav-dock.component';
 import { SettingsDialogComponent } from '../settings-dialog/settings-dialog.component';
+import { BetaDialogComponent } from '../beta-dialog/beta-dialog.component';
 import { AppDatePipe } from '../../app-date.pipe';
 import { TimeZoneService } from '../../services/time-zone.service';
 import { formatApiDate } from '../../format';
@@ -89,6 +90,16 @@ export class HeaderComponent {
       maxHeight: '85vh',
       autoFocus: 'dialog',
       ariaLabel: 'Settings',
+    });
+  }
+
+  /** Open the beta dialog (what beta means here, and how to report a problem). */
+  openBeta(): void {
+    this.dialog.open(BetaDialogComponent, {
+      width: '440px',
+      maxWidth: '94vw',
+      autoFocus: 'dialog',
+      ariaLabelledBy: 'beta-title',
     });
   }
 

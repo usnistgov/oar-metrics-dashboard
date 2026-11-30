@@ -87,9 +87,9 @@
       <a class="brand-app" routerLink="/" aria-label="Data Usage Metrics home">Data Usage Metrics</a>
     </span>
   </div>
-    <span class="brand-beta" tabindex="0"
-          matTooltip="Beta: this dashboard is a work in progress. Numbers may be incomplete and features may change as we refine it."
-          matTooltipPosition="below" aria-label="Beta - work in progress">@if (version) {<span class="brand-version">{{ version }}</span>}beta</span>
+    <button type="button" class="brand-beta" (click)="openBeta()"
+            matTooltip="About the beta and how to send feedback" matTooltipPosition="below"
+            aria-label="Beta: about this beta and how to send feedback">@if (version) {<span class="brand-version">{{ version }}</span>}beta</button>
   </div>
 
   <!-- Primary nav: frosted sliding-pill dock, centered in the gap between the brand and the actions. -->

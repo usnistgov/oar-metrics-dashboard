@@ -51,20 +51,38 @@
   opacity: 0.85;
 }
 
-/* "beta" badge: small accent-outlined pill next to the app name; tooltip explains the caveat. */
+/* "beta" badge: small outlined pill next to the app name; click opens the beta dialog. */
 .brand-beta {
   margin-bottom: 4px; /* nudge up to align with the app-name baseline */
+  font-family: inherit;
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   line-height: 1.35;
   padding: 1px 7px;
+  background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.55);
   border-radius: 999px;
   color: rgba(255, 255, 255, 0.5); /* "beta" grayed; the version is the emphasized token */
-  cursor: default;
+  cursor: pointer;
   user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+.brand-beta:hover,
+.brand-beta:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: #fff;
+  color: rgba(255, 255, 255, 0.85);
+  transform: translateY(-1px);
+}
+.brand-beta:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.brand-beta:active {
+  transform: translateY(0);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 /* Deployment version, inside the beta pill (becomes the standalone badge post-beta). Inherits the
