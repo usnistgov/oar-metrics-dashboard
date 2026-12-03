@@ -15,24 +15,4 @@
   <p class="beta-intro">
     We are still refining it, so some figures may be incomplete and features may change.
   </p>
-
-  <section class="beta-feedback" aria-labelledby="beta-feedback-title">
-    <h3 class="beta-feedback-title" id="beta-feedback-title">Spotted a problem or have a suggestion?</h3>
-    <p class="beta-feedback-text">
-      Let the OAR data support team know. A quick note on what you were doing and what you expected
-      helps us look into it.
-    </p>
-    <div class="beta-email-row">
-      <a class="beta-email" [href]="mailto">
-        <mat-icon>mail_outline</mat-icon>
-        <span>{{ supportEmail }}</span>
-      </a>
-      <button type="button" class="beta-copy" [class.is-copied]="copied()" (click)="copyEmail()"
-              [matTooltip]="copied() ? 'Copied' : 'Copy email address'" matTooltipPosition="above"
-              [attr.aria-label]="copied() ? 'Email address copied' : 'Copy email address'">
-        <mat-icon>{{ copied() ? 'check' : 'content_copy' }}</mat-icon>
-      </button>
-      <span class="visually-hidden" aria-live="polite">{{ copied() ? 'Email address copied' : '' }}</span>
-    </div>
-  </section>
 </div>
